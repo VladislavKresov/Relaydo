@@ -67,7 +67,7 @@ jobs:
           $zip = "release/$asset.zip"
           Compress-Archive -LiteralPath $binary, LICENSE -DestinationPath $zip
           $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $asset.zip" | Set-Content -LiteralPath "$zip.sha256" -Encoding asciiNoBOM
+          "$hash  $asset.zip" | Set-Content -LiteralPath "$zip.sha256" -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.rid }}
