@@ -119,14 +119,8 @@ let ``without ReceiveFiles the transfer fails with the receiver's reason`` () =
         Assert.False(Directory.Exists b.ReceiveDirectory && Directory.EnumerateFileSystemEntries(b.ReceiveDirectory).GetEnumerator().MoveNext())
     }
 
-[<Fact>]
-let ``finishing a transfer after receiver shutdown closes the session without a permanent error`` () =
+let private offerPendingFile (a: TestApp) (b: TestApp) =
     task {
-        use dirA = new TestDirectory()
-        use dirB = new TestDirectory()
-        let! a, b = paired dirA dirB
-        use _a = a
-        use _b = b
         let id = Guid.NewGuid()
         let offer =
             { TransferId = id
@@ -138,10 +132,53 @@ let ``finishing a transfer after receiver shutdown closes the session without a 
             | Ok info -> info.Accepted
             | Error error -> failwith error
         Assert.True accepted
+        return id
+    }
+
+[<Fact>]
+let ``finishing a transfer after receiver shutdown closes the session without a permanent error`` () =
+    task {
+        use dirA = new TestDirectory()
+        use dirB = new TestDirectory()
+        let! a, b = paired dirA dirB
+        use _a = a
+        use _b = b
+        let! id = offerPendingFile a b
         do! b.Transfers.StopAsync()
         let! _ = Assert.ThrowsAsync<PeerUnavailableException>(fun () ->
             a.Node.CallAsync(b.Id, FileMethods.Finish, Files.encodeTransferId id) :> Task)
         ()
+    }
+
+[<Fact>]
+let ``the receiver keeps the transfer active until the sender acknowledges cancellation`` () =
+    task {
+        use dirA = new TestDirectory()
+        use dirB = new TestDirectory()
+        let! a, b = paired dirA dirB
+        use _a = a
+        use _b = b
+        let! id = offerPendingFile a b
+        let notified = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        let allowReply = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        a.Node.RegisterRpc(FileMethods.Cancel, Permission.None, fun _ _ ->
+            task {
+                notified.TrySetResult() |> ignore
+                do! allowReply.Task
+                return [||]
+            })
+        let cancellation = b.Transfers.CancelAsync id
+        let! state =
+            task {
+                try
+                    do! notified.Task.WaitAsync(TimeSpan.FromSeconds 5.0)
+                    return stateOf b id
+                finally
+                    allowReply.TrySetResult() |> ignore
+            }
+        do! cancellation
+        Assert.Equal(Some Running, state)
+        Assert.Equal(Some Cancelled, stateOf b id)
     }
 
 /// Starts sending a large file and stops the receiver once part of it arrived. Returns the receiver's part file.

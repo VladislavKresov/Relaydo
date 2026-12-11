@@ -151,24 +151,45 @@ let ``simultaneous dials end with one shared session`` () =
     task {
         use dirA = new TestDirectory()
         use dirB = new TestDirectory()
-        let portA, portB = freePort (), freePort ()
-        let a1 = new TestNode(dirA.Path, "A", portA)
-        let b1 = new TestNode(dirB.Path, "B", portB)
+        let a1 = new TestNode(dirA.Path, "A")
+        let b1 = new TestNode(dirB.Path, "B")
         do! a1.StartAsync()
         do! b1.StartAsync()
         let! _ = pairByCode a1 b1
         do! (a1 :> IAsyncDisposable).DisposeAsync()
         do! (b1 :> IAsyncDisposable).DisposeAsync()
 
-        // Both restart and both know each other: both dial.
-        use! a = started (new TestNode(dirA.Path, "A", portA))
-        use! b = started (new TestNode(dirB.Path, "B", portB))
-        do! waitUntil "both online" (TimeSpan.FromSeconds 10.0) (fun () ->
-            a.Node.Status b.Id = Online && b.Node.Status a.Id = Online)
-        do! Task.Delay 1000 // let any duplicate settle
-        let sa = a.Node.TryGetSession b.Id |> Option.get
-        let sb = b.Node.TryGetSession a.Id |> Option.get
-        Assert.NotEqual(sa.Direction, sb.Direction) // the same connection, seen from both ends
+        // Use the listeners' actual ports and release both scheduled dials together.
+        use a = new TestNode(dirA.Path, "A")
+        use b = new TestNode(dirB.Path, "B")
+        let clearAddresses (node: TestNode) peer =
+            node.Node.Peers.Update(peer, fun p -> { p with EndPoints = [] }) |> ignore
+        clearAddresses a b.Id
+        clearAddresses b a.Id
+        do! a.StartAsync()
+        do! b.StartAsync()
+        let dialA = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        let dialB = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        let release = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        let holdDial (node: TestNode) peer (scheduled: TaskCompletionSource) =
+            node.Node.StateChanged.Subscribe(fun () ->
+                if node.Node.Status peer = Connecting && scheduled.TrySetResult() then
+                    release.Task.Wait(TimeSpan.FromSeconds 5.0) |> ignore)
+        use _holdA = holdDial a b.Id dialA
+        use _holdB = holdDial b a.Id dialB
+        let addA = Task.Run(fun () -> a.Node.AddEndPoint(b.Id, b.EndPoint))
+        let addB = Task.Run(fun () -> b.Node.AddEndPoint(a.Id, a.EndPoint))
+        try
+            do! Task.WhenAll(dialA.Task, dialB.Task).WaitAsync(TimeSpan.FromSeconds 5.0)
+        finally
+            release.TrySetResult() |> ignore
+        do! Task.WhenAll(addA, addB)
+
+        let directionA, directionB = if String.CompareOrdinal(a.Id, b.Id) < 0 then Outbound, Inbound else Inbound, Outbound
+        do! waitUntil "both nodes kept the preferred connection" (TimeSpan.FromSeconds 10.0) (fun () ->
+            match a.Node.TryGetSession b.Id, b.Node.TryGetSession a.Id with
+            | Some sa, Some sb -> sa.Direction = directionA && sb.Direction = directionB
+            | _ -> false)
         Assert.Single(a.Node.Sessions) |> ignore
         Assert.Single(b.Node.Sessions) |> ignore
         let! _ = a.Node.PingAsync b.Id

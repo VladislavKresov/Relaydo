@@ -89,6 +89,7 @@ and [<Sealed>] internal IncomingWorker(transfer: Incoming, session: Session, nee
     let mutable hash: IncrementalHash | null = null
     let mutable expected = 0L
     let mutable broken = false
+    let mutable discarding = 0
     let mutable lastActivity = Environment.TickCount64
 
     let partOf (index: int) = Path.Combine(transfer.Staging, $"{index}.part")
@@ -197,7 +198,8 @@ and [<Sealed>] internal IncomingWorker(transfer: Incoming, session: Session, nee
                             let mutable frame = Unchecked.defaultof<BulkFrame>
                             while queue.Reader.TryRead(&frame) do
                                 try
-                                    if not (results.ContainsKey(match frame with | Chunk(_, i, _, _) | FileEnd(_, i, _) -> i)) then
+                                    if Volatile.Read(&discarding) = 0
+                                       && not (results.ContainsKey(match frame with | Chunk(_, i, _, _) | FileEnd(_, i, _) -> i)) then
                                         handle frame
                                 with ex ->
                                     log.LogWarning(ex, "Transfer {Id}: write failed", transfer.Id)
@@ -217,6 +219,9 @@ and [<Sealed>] internal IncomingWorker(transfer: Incoming, session: Session, nee
     do if needed.IsEmpty then allEnded.TrySetResult() |> ignore
 
     member _.Session = session
+
+    /// Discards queued frames while the sender is being notified of cancellation.
+    member _.DiscardPendingFrames() = Volatile.Write(&discarding, 1)
 
     /// Called on the network thread; waits while the queue is full. False once the worker stopped.
     member _.Enqueue(frame: BulkFrame) : bool =
@@ -274,6 +279,7 @@ type TransferService
     let finished = Event<TransferInfo>()
     let outgoing = Dictionary<Guid, Outgoing>()
     let incoming = Dictionary<Guid, Incoming>()
+    let activeOffers = Dictionary<Guid, SemaphoreSlim * int>()
     /// Finished transfers, newest first (for the list on screen).
     let history = ResizeArray<TransferInfo>()
     /// Peers whose outgoing queue is being sent.
@@ -421,7 +427,7 @@ type TransferService
 
     let incomingFileOf (id: Guid) = Path.Combine(incomingDir, id.ToString "N" + ".json")
 
-    let saveIncoming (i: Incoming) =
+    let writeIncoming (i: Incoming) =
         let x = JsonObject()
         x["id"] <- JsonValue.Create(i.Id.ToString "N")
         x["peer"] <- JsonValue.Create i.PeerId
@@ -441,6 +447,12 @@ type TransferService
             )
         try Json.save (incomingFileOf i.Id) x
         with ex -> log.LogWarning(ex, "Cannot save incoming transfer {Id}", i.Id)
+
+    let saveIncoming (i: Incoming) =
+        lock gate (fun () ->
+            match incoming.TryGetValue i.Id with
+            | true, current when obj.ReferenceEquals(current, i) -> writeIncoming i
+            | _ -> ())
 
     let deleteStaging (i: Incoming) =
         try
@@ -718,32 +730,41 @@ type TransferService
 
     // ------------------------------------------------------------ receiving
 
-    let stopWorker (i: Incoming) =
-        let worker =
-            lock gate (fun () ->
-                let worker = i.Worker
-                i.Worker <- None
-                worker)
-        match worker with
-        | Some w ->
-            w.StopAsync()
-        | None -> Task.CompletedTask
+    let stopWorkerMatching (i: Incoming) (matches: IncomingWorker -> bool) : Task =
+        task {
+            let worker = lock gate (fun () -> i.Worker |> Option.filter matches)
+            match worker with
+            | None -> ()
+            | Some w ->
+                // Leave the worker visible until its writes have drained, including to concurrent offers.
+                do! w.StopAsync()
+                lock gate (fun () ->
+                    match i.Worker with
+                    | Some current when obj.ReferenceEquals(current, w) -> i.Worker <- None
+                    | _ -> ())
+        }
+
+    let stopWorker (i: Incoming) = stopWorkerMatching i (fun _ -> true)
 
     let finishIncoming (i: Incoming) (state: TransferState) =
         let info =
             lock gate (fun () ->
-                i.State <- state
-                incoming.Remove i.Id |> ignore
-                let info = infoOfIncoming i
-                addHistory info
-                info)
-        // Files that already arrived stay; partial ones go with the staging folder.
-        forgetIncoming i
-        match state with
-        | Completed -> log.LogInformation("Received {Title} from {Peer} into {Location}", info.Title, i.PeerId, i.Location)
-        | _ -> ()
-        changedNow ()
-        fire finished info
+                match incoming.TryGetValue i.Id with
+                | true, current when obj.ReferenceEquals(current, i) ->
+                    i.State <- state
+                    incoming.Remove i.Id |> ignore
+                    let info = infoOfIncoming i
+                    addHistory info
+                    Some info
+                | _ -> None)
+        info |> Option.iter (fun info ->
+            // Files that already arrived stay; partial ones go with the staging folder.
+            forgetIncoming i
+            match state with
+            | Completed -> log.LogInformation("Received {Title} from {Peer} into {Location}", info.Title, i.PeerId, i.Location)
+            | _ -> ()
+            changedNow ()
+            fire finished info)
 
     let hasFreeSpace (folder: string) (bytes: int64) =
         try
@@ -875,77 +896,112 @@ type TransferService
     let refuse (reason: string) =
         Task.FromResult(Files.encodeReply { Accepted = false; Reason = reason; Offsets = [] })
 
-    let interruptForShutdown (session: Session) =
+    let interruptSession (session: Session) =
         // A closed session leaves the sender's transfer queued. An RPC error would fail it permanently.
         session.Close()
         [||]
+
+    let isCurrent (session: Session) =
+        not session.IsClosed
+        && (node.TryGetSession session.PeerDeviceId |> Option.exists (fun s -> obj.ReferenceEquals(s, session)))
+
+    let acceptOffer (ctx: RpcContext) (offer: TransferOffer) : Task<byte[]> =
+        task {
+            let peer = ctx.Peer
+            let existing = lock gate (fun () -> match incoming.TryGetValue offer.TransferId with | true, i -> Some i | _ -> None)
+            let prepared: Result<Incoming, string> =
+                match existing with
+                | _ when sharedFolders.IsNone && offer.Target <> Inbox ->
+                    Error "Плагин общих папок выключен"
+                | Some i when sharedFolders.IsNone && not (String.Equals(Path.GetFullPath i.Location, Path.GetFullPath(receiveDirectory ()), if OperatingSystem.IsWindows() then StringComparison.OrdinalIgnoreCase else StringComparison.Ordinal)) ->
+                    Error "Передача ожидает включения общих папок или прежней папки приёма"
+                | Some i when i.PeerId <> peer.DeviceId -> Error "Неизвестная передача"
+                | Some i when not (sameEntries i offer.Entries) -> Error "Список файлов передачи изменился"
+                | Some i -> Ok i
+                | None ->
+                    destinationFor peer offer.Target
+                    |> Result.bind (fun location ->
+                        planFiles location offer.Entries
+                        |> Result.map (fun files ->
+                            { Id = offer.TransferId
+                              PeerId = peer.DeviceId
+                              Location = location
+                              Staging = Path.Combine(location, stagingPrefix + offer.TransferId.ToString("N").Substring(0, 12))
+                              Files = files
+                              CreatedAt = DateTimeOffset.Now
+                              State = Waiting
+                              Received = 0L
+                              Prefix = Dictionary()
+                              Worker = None }))
+            match prepared with
+            | Error reason ->
+                log.LogInformation("Refused files from {Peer}: {Reason}", peer.DeviceId, reason)
+                return! refuse reason
+            | Ok i ->
+                do! stopWorker i
+                let offsets = resumeOffsets i
+                let remaining =
+                    List.fold2 (fun acc (f: IncomingFile) off -> if off = ResumeOffset.Done then acc else acc + f.Size - off) 0L (List.ofArray i.Files) offsets
+                if not (hasFreeSpace i.Location remaining) then
+                    return! refuse "Недостаточно места на диске получателя"
+                else
+                    let needed =
+                        offsets |> List.indexed |> List.choose (fun (index, off) -> if off = ResumeOffset.Done then None else Some index) |> Set.ofList
+                    Directory.CreateDirectory i.Staging |> ignore
+                    try File.SetAttributes(i.Staging, File.GetAttributes i.Staging ||| FileAttributes.Hidden) with _ -> ()
+                    let started =
+                        lock gate (fun () ->
+                            if stopping || not (isCurrent ctx.Session) then false
+                            else
+                                i.Worker <- Some(IncomingWorker(i, ctx.Session, needed, log, (fun () -> saveIncoming i)))
+                                i.State <- Running
+                                incoming[i.Id] <- i
+                                true)
+                    if not started then
+                        return interruptSession ctx.Session
+                    else
+                        saveIncoming i
+                        changedNow ()
+                        let already = Interlocked.Read(&i.Received)
+                        if already > 0L then
+                            log.LogInformation("Resuming transfer {Id} from {Peer}: {Bytes} bytes already here", i.Id, peer.DeviceId, already)
+                        else
+                            log.LogInformation("Receiving {Id}: {Count} files from {Peer} into {Location}", i.Id, i.Files.Length, peer.DeviceId, i.Location)
+                        return Files.encodeReply { Accepted = true; Reason = ""; Offsets = offsets }
+        }
 
     let onOffer (ctx: RpcContext) (payload: byte[]) : Task<byte[]> =
         match Files.decodeOffer (ReadOnlyMemory payload) with
         | Error e -> Task.FromException<byte[]>(InvalidDataException $"Повреждённое предложение: {e}")
         | Ok offer ->
             task {
-                let peer = ctx.Peer
-                let existing = lock gate (fun () -> match incoming.TryGetValue offer.TransferId with | true, i -> Some i | _ -> None)
-                let prepared: Result<Incoming, string> =
-                    match existing with
-                    | _ when sharedFolders.IsNone && offer.Target <> Inbox ->
-                        Error "Плагин общих папок выключен"
-                    | Some i when sharedFolders.IsNone && not (String.Equals(Path.GetFullPath i.Location, Path.GetFullPath(receiveDirectory ()), if OperatingSystem.IsWindows() then StringComparison.OrdinalIgnoreCase else StringComparison.Ordinal)) ->
-                        Error "Передача ожидает включения общих папок или прежней папки приёма"
-                    | Some i when i.PeerId <> peer.DeviceId -> Error "Неизвестная передача"
-                    | Some i when not (sameEntries i offer.Entries) -> Error "Список файлов передачи изменился"
-                    | Some i -> Ok i
-                    | None ->
-                        destinationFor peer offer.Target
-                        |> Result.bind (fun location ->
-                            planFiles location offer.Entries
-                            |> Result.map (fun files ->
-                                { Id = offer.TransferId
-                                  PeerId = peer.DeviceId
-                                  Location = location
-                                  Staging = Path.Combine(location, stagingPrefix + offer.TransferId.ToString("N").Substring(0, 12))
-                                  Files = files
-                                  CreatedAt = DateTimeOffset.Now
-                                  State = Waiting
-                                  Received = 0L
-                                  Prefix = Dictionary()
-                                  Worker = None }))
-                match prepared with
-                | Error reason ->
-                    log.LogInformation("Refused files from {Peer}: {Reason}", peer.DeviceId, reason)
-                    return! refuse reason
-                | Ok i ->
-                    do! stopWorker i
-                    let offsets = resumeOffsets i
-                    let remaining =
-                        List.fold2 (fun acc (f: IncomingFile) off -> if off = ResumeOffset.Done then acc else acc + f.Size - off) 0L (List.ofArray i.Files) offsets
-                    if not (hasFreeSpace i.Location remaining) then
-                        return! refuse "Недостаточно места на диске получателя"
-                    else
-                        let needed =
-                            offsets |> List.indexed |> List.choose (fun (index, off) -> if off = ResumeOffset.Done then None else Some index) |> Set.ofList
-                        Directory.CreateDirectory i.Staging |> ignore
-                        try File.SetAttributes(i.Staging, File.GetAttributes i.Staging ||| FileAttributes.Hidden) with _ -> ()
-                        let started =
-                            lock gate (fun () ->
-                                if stopping then false
-                                else
-                                    i.Worker <- Some(IncomingWorker(i, ctx.Session, needed, log, (fun () -> saveIncoming i)))
-                                    i.State <- Running
-                                    incoming[i.Id] <- i
-                                    true)
-                        if not started then
-                            return interruptForShutdown ctx.Session
+                let id = offer.TransferId
+                // A reconnect can send the next offer before the previous session's handler has exited.
+                let mutex =
+                    lock gate (fun () ->
+                        match activeOffers.TryGetValue id with
+                        | true, (mutex, users) ->
+                            activeOffers[id] <- mutex, users + 1
+                            mutex
+                        | _ ->
+                            let mutex = new SemaphoreSlim(1)
+                            activeOffers.Add(id, (mutex, 1))
+                            mutex)
+                try
+                    do! mutex.WaitAsync(ctx.CancellationToken)
+                    try
+                        if isCurrent ctx.Session then return! acceptOffer ctx offer
+                        else return interruptSession ctx.Session
+                    finally
+                        mutex.Release() |> ignore
+                finally
+                    lock gate (fun () ->
+                        let _, users = activeOffers[id]
+                        if users = 1 then
+                            activeOffers.Remove id |> ignore
+                            mutex.Dispose()
                         else
-                            saveIncoming i
-                            changedNow ()
-                            let already = Interlocked.Read(&i.Received)
-                            if already > 0L then
-                                log.LogInformation("Resuming transfer {Id} from {Peer}: {Bytes} bytes already here", i.Id, peer.DeviceId, already)
-                            else
-                                log.LogInformation("Receiving {Id}: {Count} files from {Peer} into {Location}", i.Id, i.Files.Length, peer.DeviceId, i.Location)
-                            return Files.encodeReply { Accepted = true; Reason = ""; Offsets = offsets }
+                            activeOffers[id] <- mutex, users - 1)
             }
 
     let onFinish (ctx: RpcContext) (payload: byte[]) : Task<byte[]> =
@@ -961,14 +1017,15 @@ type TransferService
                             | _ -> None
                         stopping, active)
                 match isStopping, active with
-                | true, _ -> return interruptForShutdown ctx.Session
+                | true, _ -> return interruptSession ctx.Session
                 | false, Some(i, worker) ->
                     match worker with
                     | None -> return raise (InvalidOperationException "Передача не активна")
+                    | Some w when not (obj.ReferenceEquals(w.Session, ctx.Session)) -> return interruptSession ctx.Session
                     | Some w ->
                         do! w.WaitEndedAsync(idleTimeout, ctx.CancellationToken)
-                        if lock gate (fun () -> stopping) then
-                            return interruptForShutdown ctx.Session
+                        if lock gate (fun () -> stopping || not (isCurrent ctx.Session)) then
+                            return interruptSession ctx.Session
                         else
                             let results =
                                 i.Files
@@ -1033,9 +1090,9 @@ type TransferService
                 |> Seq.filter (fun i -> i.PeerId = peerId && i.Worker.IsSome)
                 |> List.ofSeq)
         for i in stopped do
-            (stopWorker i)
+            (stopWorkerMatching i (fun worker -> worker.Session.IsClosed))
                 .ContinueWith(fun (_: Task) ->
-                    lock gate (fun () -> if i.State = Running then i.State <- Waiting)
+                    lock gate (fun () -> if i.State = Running && i.Worker.IsNone then i.State <- Waiting)
                     saveIncoming i
                     changedNow ())
             |> ignore
@@ -1193,12 +1250,14 @@ type TransferService
             | None -> ()
             match i with
             | Some i ->
-                do! stopWorker i
-                finishIncoming i Cancelled
+                lock gate (fun () -> i.Worker |> Option.iter (fun w -> w.DiscardPendingFrames()))
+                // A concurrent Finish must see an active worker until the sender has cancelled its RPC.
                 try
                     let! _ = node.CallAsync(i.PeerId, FileMethods.Cancel, Files.encodeTransferId id, TimeSpan.FromSeconds 5.0)
                     ()
                 with _ -> ()
+                do! stopWorker i
+                finishIncoming i Cancelled
             | None -> ()
         }
 
