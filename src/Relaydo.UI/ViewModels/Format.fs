@@ -28,7 +28,7 @@ module Format =
         let d = until - DateTimeOffset.Now
         if d <= TimeSpan.Zero then "истёк" else $"{int d.TotalMinutes}:{d.Seconds:D2}"
 
-    /// 1536 → "1.5 КБ".
+    /// Formats 1536 bytes as 1.5 KB using the localized unit.
     let bytes (n: int64) =
         let units = [| "Б"; "КБ"; "МБ"; "ГБ"; "ТБ" |]
         let mutable value = float n

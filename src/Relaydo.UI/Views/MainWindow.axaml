@@ -8,5 +8,8 @@
         x:Class="Relaydo.Views.MainWindow"
         Icon="/Assets/avalonia-logo.ico"
         Title="Relaydo">
-    <views:MainView />
+    <DockPanel>
+        <ContentControl x:Name="DesktopTools" DockPanel.Dock="Bottom" />
+        <views:MainView />
+    </DockPanel>
 </Window>

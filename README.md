@@ -1,24 +1,28 @@
 # Relaydo
 
-Relaydo связывает доверенные устройства для обмена сообщениями, файлами и текстом из буфера обмена. Приложение поддерживает общие папки и подключение через промежуточное устройство Relaydo.
+[Русский](README.ru.md)
 
-## Скачать
+Relaydo connects trusted devices so you can send messages, files, and clipboard text. It supports shared folders and connections through an intermediate Relaydo device.
 
-Первая сборка для Windows x64 появится в [GitHub Releases](https://github.com/VladislavKresov/Relaydo/releases). Проекты для macOS, Linux, Android и iOS находятся в разработке.
+## Download
 
-## Разработка
+Download the portable Windows x64 ZIP from [GitHub Releases](https://github.com/VladislavKresov/Relaydo/releases). Extract it and run `Relaydo.exe`. To install a newer version, select **Check for updates** in the app and confirm the download.
 
-Установите .NET SDK согласно [global.json](global.json). Из корня репозитория запустите:
+The macOS, Linux, Android, and iOS targets are in development.
+
+## Development
+
+Install the .NET SDK specified in [global.json](global.json), then run these commands from the repository root:
 
 ```powershell
 dotnet test Relaydo.Desktop.slnf -c Release
 dotnet run --project src/Relaydo.Desktop
 ```
 
-- [Структура проекта, локальная сборка и сетевые проверки](docs/BUILD.md)
-- [Подготовка выпуска и добавление платформ](docs/RELEASING.md)
-- [Описание сетевого протокола](docs/PROTOCOL.md)
+- [Project layout, local builds, and network tests](docs/BUILD.md)
+- [Release process and platform support](docs/RELEASING.md)
+- [Network protocol](docs/PROTOCOL.md)
 
-## Лицензия
+## License
 
 [MIT](LICENSE).

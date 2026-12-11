@@ -1,0 +1,78 @@
+namespace Relaydo.Desktop
+
+open System
+open System.Threading
+open Avalonia
+open Avalonia.Controls
+open Avalonia.Layout
+open Relaydo.Platform.Desktop.Windows
+open Relaydo.Views
+
+module UpdateControls =
+    let attach (window: MainWindow) (updater: WindowsUpdates) executable currentVersion onInstalled =
+        let check = Button(Content = "Check for updates")
+        let download = Button(IsVisible = false)
+        Automation.AutomationProperties.SetName(download, "Download and restart")
+        let status = TextBlock(Text = $"Version {currentVersion}", VerticalAlignment = VerticalAlignment.Center)
+        let bar = WrapPanel(Margin = Thickness(12, 4), ItemSpacing = 8, LineSpacing = 4)
+        bar.Children.Add(check)
+        bar.Children.Add(download)
+        bar.Children.Add(status)
+        window.SetDesktopTools(bar)
+
+        let mutable available: WindowsUpdate option = None
+        let mutable installInProgress = false
+        let mutable closing = false
+
+        let run (operation: CancellationToken -> Threading.Tasks.Task<unit>) =
+            task {
+                check.IsEnabled <- false
+                download.IsEnabled <- false
+                use timeout = new CancellationTokenSource(TimeSpan.FromMinutes 5.0)
+                try
+                    try
+                        do! operation timeout.Token
+                    with
+                    | :? OperationCanceledException ->
+                        status.Text <- "The update request timed out."
+                    | ex ->
+                        status.Text <- $"Update failed: {ex.Message}"
+                finally
+                    if not closing then
+                        check.IsEnabled <- true
+                        download.IsEnabled <- true
+            }
+            |> ignore
+
+        window.Closing.Add(fun e -> if installInProgress then e.Cancel <- true)
+        window.Closed.Add(fun _ -> closing <- true)
+
+        check.Click.Add(fun _ ->
+            available <- None
+            download.IsVisible <- false
+            status.Text <- "Checking GitHub Releases…"
+            run (fun cancellationToken ->
+                task {
+                    let! update = updater.CheckAsync(cancellationToken)
+                    if not closing then
+                        match Option.ofObj update with
+                        | None -> status.Text <- "Relaydo is up to date."
+                        | Some release ->
+                            available <- Some release
+                            status.Text <- $"Version {release.Version} is available."
+                            download.Content <- "Download and restart"
+                            download.IsVisible <- true
+                }))
+
+        download.Click.Add(fun _ ->
+            available |> Option.iter (fun update ->
+                installInProgress <- true
+                status.Text <- "Downloading and verifying the update…"
+                run (fun cancellationToken ->
+                    task {
+                        try
+                            do! updater.InstallAsync(update, executable, cancellationToken)
+                        finally
+                            installInProgress <- false
+                        onInstalled ()
+                    })))

@@ -23,12 +23,18 @@ type App() =
     /// relaydo://pair links passed on the command line (desktop) before the UI existed.
     static member val PendingLink: string | null = null with get, set
 
+    static member val ConfigureDesktopWindow: Action<MainWindow> | null = null with get, set
+
     override this.Initialize() = AvaloniaXamlLoader.Load(this)
 
     override this.OnFrameworkInitializationCompleted() =
         match this.ApplicationLifetime with
         | :? IClassicDesktopStyleApplicationLifetime as desktop ->
-            desktop.MainWindow <- MainWindow(DataContext = viewModel.Value)
+            let window = MainWindow(DataContext = viewModel.Value)
+            match App.ConfigureDesktopWindow with
+            | null -> ()
+            | configure -> configure.Invoke(window)
+            desktop.MainWindow <- window
         | :? IActivityApplicationLifetime as activity -> // Android
             activity.MainViewFactory <- fun () -> MainView(DataContext = viewModel.Value) :> Control
         | :? ISingleViewApplicationLifetime as single -> // iOS

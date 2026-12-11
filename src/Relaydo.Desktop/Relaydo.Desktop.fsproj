@@ -13,6 +13,7 @@
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(RelaydoPortable)' == 'true'">
+    <DefineConstants Condition="'$(RuntimeIdentifier)' == 'win-x64'">$(DefineConstants);WINDOWS_PORTABLE</DefineConstants>
     <PublishSelfContained>true</PublishSelfContained>
     <PublishTrimmed>true</PublishTrimmed>
     <PublishSingleFile>true</PublishSingleFile>
@@ -32,6 +33,7 @@
   </Target>
 
   <ItemGroup>
+    <Compile Include="UpdateControls.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 
