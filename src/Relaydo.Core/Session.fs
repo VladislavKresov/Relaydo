@@ -67,6 +67,8 @@ type Session internal (id: int64, direction: SessionDirection, peerKey: byte[], 
 
     member internal _.SetPeerInfo(info: PeerInfo) =
         peerInfo <- Some info
+
+    member internal _.MarkReady() =
         ready.TrySetResult() |> ignore
 
     member internal _.Send(message: Message) : Task =

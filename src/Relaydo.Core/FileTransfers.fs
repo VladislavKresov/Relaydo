@@ -268,6 +268,7 @@ type TransferService
     static let stagingPrefix = ".relaydo-"
 
     let log = loggerFactory.CreateLogger "Relaydo.Files"
+    let mutable stopping = false
     let gate = obj ()
     let changed = Event<unit>()
     let finished = Event<TransferInfo>()
@@ -585,6 +586,7 @@ type TransferService
                 { TransferId = o.Id
                   Target = o.Target
                   Entries = o.Files |> List.map (fun f -> { Path = f.Path; Size = f.Size }) }
+            log.LogDebug("Offering transfer {Id} over {Session}", o.Id, s)
             let! replyBytes = s.CallAsync(FileMethods.Offer, Files.encodeOffer offer, offerTimeout, ct)
             match Files.decodeReply (ReadOnlyMemory replyBytes) with
             | Error e -> return Error $"Неверный ответ устройства: {e}"
@@ -604,6 +606,7 @@ type TransferService
                 for i in 0 .. files.Length - 1 do
                     if offsets[i] <> ResumeOffset.Done then
                         do! sendFile s o i files[i] offsets[i] ct
+                log.LogDebug("Waiting for completion of transfer {Id} over {Session}", o.Id, s)
                 let! finishBytes = s.CallAsync(FileMethods.Finish, Files.encodeTransferId o.Id, offerTimeout, ct)
                 match Files.decodeFinish (ReadOnlyMemory finishBytes) with
                 | Error e -> return Error $"Неверный ответ устройства: {e}"
@@ -622,6 +625,7 @@ type TransferService
         let start =
             lock gate (fun () ->
                 match pumping.TryGetValue peerId with
+                | _ when stopping -> false
                 | true, _ ->
                     pumping[peerId] <- true
                     false
@@ -640,7 +644,8 @@ type TransferService
                                                         && (sharedFolders.IsSome || o.Target = Inbox))
                                 |> Seq.sortBy (fun o -> o.CreatedAt)
                                 |> Seq.tryHead)
-                        match next, node.TryGetSession peerId with
+                        let session = if lock gate (fun () -> stopping) then None else node.TryGetSession peerId
+                        match next, session with
                         | Some o, Some s ->
                             use cts = new CancellationTokenSource()
                             lock gate (fun () ->
@@ -714,9 +719,13 @@ type TransferService
     // ------------------------------------------------------------ receiving
 
     let stopWorker (i: Incoming) =
-        match i.Worker with
+        let worker =
+            lock gate (fun () ->
+                let worker = i.Worker
+                i.Worker <- None
+                worker)
+        match worker with
         | Some w ->
-            i.Worker <- None
             w.StopAsync()
         | None -> Task.CompletedTask
 
@@ -866,6 +875,11 @@ type TransferService
     let refuse (reason: string) =
         Task.FromResult(Files.encodeReply { Accepted = false; Reason = reason; Offsets = [] })
 
+    let interruptForShutdown (session: Session) =
+        // A closed session leaves the sender's transfer queued. An RPC error would fail it permanently.
+        session.Close()
+        [||]
+
     let onOffer (ctx: RpcContext) (payload: byte[]) : Task<byte[]> =
         match Files.decodeOffer (ReadOnlyMemory payload) with
         | Error e -> Task.FromException<byte[]>(InvalidDataException $"Повреждённое предложение: {e}")
@@ -913,19 +927,25 @@ type TransferService
                             offsets |> List.indexed |> List.choose (fun (index, off) -> if off = ResumeOffset.Done then None else Some index) |> Set.ofList
                         Directory.CreateDirectory i.Staging |> ignore
                         try File.SetAttributes(i.Staging, File.GetAttributes i.Staging ||| FileAttributes.Hidden) with _ -> ()
-                        let worker = IncomingWorker(i, ctx.Session, needed, log, (fun () -> saveIncoming i))
-                        lock gate (fun () ->
-                            i.Worker <- Some worker
-                            i.State <- Running
-                            incoming[i.Id] <- i)
-                        saveIncoming i
-                        changedNow ()
-                        let already = Interlocked.Read(&i.Received)
-                        if already > 0L then
-                            log.LogInformation("Resuming transfer {Id} from {Peer}: {Bytes} bytes already here", i.Id, peer.DeviceId, already)
+                        let started =
+                            lock gate (fun () ->
+                                if stopping then false
+                                else
+                                    i.Worker <- Some(IncomingWorker(i, ctx.Session, needed, log, (fun () -> saveIncoming i)))
+                                    i.State <- Running
+                                    incoming[i.Id] <- i
+                                    true)
+                        if not started then
+                            return interruptForShutdown ctx.Session
                         else
-                            log.LogInformation("Receiving {Count} files from {Peer} into {Location}", i.Files.Length, peer.DeviceId, i.Location)
-                        return Files.encodeReply { Accepted = true; Reason = ""; Offsets = offsets }
+                            saveIncoming i
+                            changedNow ()
+                            let already = Interlocked.Read(&i.Received)
+                            if already > 0L then
+                                log.LogInformation("Resuming transfer {Id} from {Peer}: {Bytes} bytes already here", i.Id, peer.DeviceId, already)
+                            else
+                                log.LogInformation("Receiving {Id}: {Count} files from {Peer} into {Location}", i.Id, i.Files.Length, peer.DeviceId, i.Location)
+                            return Files.encodeReply { Accepted = true; Reason = ""; Offsets = offsets }
             }
 
     let onFinish (ctx: RpcContext) (payload: byte[]) : Task<byte[]> =
@@ -933,25 +953,35 @@ type TransferService
             match Files.decodeTransferId (ReadOnlyMemory payload) with
             | Error e -> return raise (InvalidDataException e)
             | Ok id ->
-                let i = lock gate (fun () -> match incoming.TryGetValue id with | true, i -> Some i | _ -> None)
-                match i with
-                | Some i when i.PeerId = ctx.Peer.DeviceId ->
-                    match i.Worker with
+                let isStopping, active =
+                    lock gate (fun () ->
+                        let active =
+                            match incoming.TryGetValue id with
+                            | true, i when i.PeerId = ctx.Peer.DeviceId -> Some(i, i.Worker)
+                            | _ -> None
+                        stopping, active)
+                match isStopping, active with
+                | true, _ -> return interruptForShutdown ctx.Session
+                | false, Some(i, worker) ->
+                    match worker with
                     | None -> return raise (InvalidOperationException "Передача не активна")
                     | Some w ->
                         do! w.WaitEndedAsync(idleTimeout, ctx.CancellationToken)
-                        let results =
-                            i.Files
-                            |> Array.mapi (fun index f ->
-                                if f.Done then FileResult.Ok
-                                else w.Result index |> Option.defaultValue FileResult.Incomplete)
-                            |> List.ofArray
-                        if results |> List.forall (fun r -> r = FileResult.Ok) then
-                            do! stopWorker i
-                            finishIncoming i Completed
+                        if lock gate (fun () -> stopping) then
+                            return interruptForShutdown ctx.Session
                         else
-                            saveIncoming i
-                        return Files.encodeFinish { Results = results }
+                            let results =
+                                i.Files
+                                |> Array.mapi (fun index f ->
+                                    if f.Done then FileResult.Ok
+                                    else w.Result index |> Option.defaultValue FileResult.Incomplete)
+                                |> List.ofArray
+                            if results |> List.forall (fun r -> r = FileResult.Ok) then
+                                do! stopWorker i
+                                finishIncoming i Completed
+                            else
+                                saveIncoming i
+                            return Files.encodeFinish { Results = results }
                 | _ -> return raise (InvalidOperationException "Неизвестная передача")
         }
 
@@ -1172,17 +1202,17 @@ type TransferService
             | None -> ()
         }
 
-    /// Closes open files and stops sending (call before disposing the node). Everything resumes on the next start.
+    /// Closes open files and pauses transfers so they can resume on the next start.
     member _.StopAsync() : Task =
         task {
-            let receiving = lock gate (fun () -> incoming.Values |> Seq.filter (fun i -> i.Worker.IsSome) |> List.ofSeq)
-            // Shutting down is not a user cancel: senders just wait for the next start (the node going away
-            // interrupts them).
-            lock gate (fun () ->
-                for o in outgoing.Values do
-                    o.Cancel <- null
-                    if o.State = Running then o.State <- Waiting
-                saveOutgoing ())
+            let receiving =
+                lock gate (fun () ->
+                    stopping <- true
+                    for o in outgoing.Values do
+                        o.Cancel <- null
+                        if o.State = Running then o.State <- Waiting
+                    saveOutgoing ()
+                    incoming.Values |> Seq.filter (fun i -> i.Worker.IsSome) |> List.ofSeq)
             for i in receiving do
                 do! stopWorker i
                 lock gate (fun () -> if i.State = Running then i.State <- Waiting)

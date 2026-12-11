@@ -91,7 +91,8 @@ let ``a second transfer with the same names does not overwrite`` () =
         use _b = b
         let file = writeRandom (Path.Combine(dirA.Path, "src", "same.txt")) 10
         let! first = a.Transfers.SendAsync(b.Id, [ file ])
-        let! _ = waitFinished a first
+        let! firstState = waitFinished a first
+        Assert.Equal(Completed, firstState)
         writeRandom file 20 |> ignore
         let! second = a.Transfers.SendAsync(b.Id, [ file ])
         let! state = waitFinished a second
@@ -118,16 +119,47 @@ let ``without ReceiveFiles the transfer fails with the receiver's reason`` () =
         Assert.False(Directory.Exists b.ReceiveDirectory && Directory.EnumerateFileSystemEntries(b.ReceiveDirectory).GetEnumerator().MoveNext())
     }
 
+[<Fact>]
+let ``finishing a transfer after receiver shutdown closes the session without a permanent error`` () =
+    task {
+        use dirA = new TestDirectory()
+        use dirB = new TestDirectory()
+        let! a, b = paired dirA dirB
+        use _a = a
+        use _b = b
+        let id = Guid.NewGuid()
+        let offer =
+            { TransferId = id
+              Target = Inbox
+              Entries = [ { Path = "pending.bin"; Size = 1024L } ] }
+        let! reply = a.Node.CallAsync(b.Id, FileMethods.Offer, Files.encodeOffer offer)
+        let accepted =
+            match Files.decodeReply (ReadOnlyMemory reply) with
+            | Ok info -> info.Accepted
+            | Error error -> failwith error
+        Assert.True accepted
+        do! b.Transfers.StopAsync()
+        let! _ = Assert.ThrowsAsync<PeerUnavailableException>(fun () ->
+            a.Node.CallAsync(b.Id, FileMethods.Finish, Files.encodeTransferId id) :> Task)
+        ()
+    }
+
 /// Starts sending a large file and stops the receiver once part of it arrived. Returns the receiver's part file.
 let private interruptedTransfer (a: TestApp) (b: TestApp) (file: string) =
     task {
         let! id = a.Transfers.SendAsync(b.Id, [ file ])
         do! waitUntil "some bytes received" timeout (fun () ->
             match transfer b id with
+            | Some t when t.State = Completed -> failwith "The file completed before the receiver could be stopped."
             | Some t -> t.DoneBytes > 512L * 1024L
             | None -> false)
         do! (b :> IAsyncDisposable).DisposeAsync()
-        do! waitUntil "sender waits" timeout (fun () -> stateOf a id = Some Waiting)
+        do! waitUntil $"sender waits for transfer {id}" timeout (fun () ->
+            match stateOf a id with
+            | Some Waiting -> true
+            | Some(Completed | Cancelled | Failed _) as state ->
+                failwith $"Transfer {id} reached {state} instead of waiting for the receiver."
+            | _ -> false)
         let part =
             Directory.GetFiles(b.ReceiveDirectory, "0.part", SearchOption.AllDirectories) |> Array.exactlyOne
         return id, part

@@ -183,6 +183,7 @@ type Node
     let pendingPairing = HashSet<int64>()
     /// Outgoing pairing attempts waiting for PairingAccepted, by session id.
     let pairingWaiters = ConcurrentDictionary<int64, TaskCompletionSource<byte[]>>()
+    let registering = Dictionary<string, int>()
     let clients = ConcurrentDictionary<int64, NetClient>()
     let connecting = HashSet<string>()
     let backoff = Dictionary<string, Backoff>()
@@ -196,6 +197,18 @@ type Node
         with ex -> log.LogError(ex, "Event handler failed")
 
     let changed () = fire stateChanged ()
+
+    /// Remembering peer addresses can make the peer eligible for reconnect before registration finishes.
+    let registerPeer (session: Session) (update: unit -> unit) =
+        let peerId = session.PeerDeviceId
+        lock gate (fun () ->
+            let count = match registering.TryGetValue peerId with | true, count -> count | _ -> 0
+            registering[peerId] <- count + 1)
+        try update ()
+        finally
+            lock gate (fun () ->
+                if registering[peerId] = 1 then registering.Remove peerId |> ignore
+                else registering[peerId] <- registering[peerId] - 1)
 
     let normalize (ep: IPEndPoint) =
         if ep.Address.IsIPv4MappedToIPv6 then IPEndPoint(ep.Address.MapToIPv4(), ep.Port) else ep
@@ -399,7 +412,7 @@ type Node
             }
         observe (Task.Run(Func<Task>(work))) $"RPC {req.Method}"
 
-    let handleInfo (s: Session) (info: PeerInfo) =
+    let applyInfo (s: Session) (info: PeerInfo) =
         if not (sameKey info.PublicKey s.PeerKey) then
             log.LogWarning("{Session}: Info carries another key; closing", s)
             s.Close()
@@ -408,7 +421,7 @@ type Node
             match s.Direction with
             | Outbound ->
                 // The server answered our Info. Pairing sessions register once PairingAccepted is stored.
-                if (peers.TryFind s.PeerDeviceId).IsSome then
+                if not (pairingWaiters.ContainsKey s.Id) && (peers.TryFind s.PeerDeviceId).IsSome then
                     rememberPeer s info
                     register s
                 else
@@ -445,6 +458,11 @@ type Node
                 | None ->
                     // Unpaired while the connection was opening.
                     s.Close()
+
+    let handleInfo (s: Session) (info: PeerInfo) =
+        registerPeer s (fun () -> applyInfo s info)
+        // The dial is still in progress until the session has been registered.
+        s.MarkReady()
 
     let isCurrent (s: Session) =
         lock gate (fun () ->
@@ -570,7 +588,7 @@ type Node
         | Some s -> handleData s channel data
         | None -> ()
 
-    let onConnectionClosed (conn: NetConnection) (_reason: NetSync.Transports.DisconnectReason) =
+    let onConnectionClosed (conn: NetConnection) (reason: NetSync.Transports.DisconnectReason) =
         let s =
             lock gate (fun () ->
                 match inbound.TryGetValue conn with
@@ -578,7 +596,9 @@ type Node
                     inbound.Remove conn |> ignore
                     Some s
                 | _ -> None)
-        s |> Option.iter onSessionClosed
+        s |> Option.iter (fun session ->
+            log.LogDebug("{Session} closed by the transport: {Reason}", session, reason)
+            onSessionClosed session)
 
     let configureRoom (config: NetConfig) (room: RelayRoom) =
         config.Logger <- NullNetLogger.Instance
@@ -870,9 +890,11 @@ type Node
                 match session with
                 | Some s -> handleData s channel data
                 | None -> ())
-            client.add_Disconnected (fun _ ->
+            client.add_Disconnected (fun reason ->
                 match session with
-                | Some s -> onSessionClosed s
+                | Some s ->
+                    log.LogDebug("{Session} closed by the transport: {Reason}", s, reason)
+                    onSessionClosed s
                 | None -> ())
             try
                 do! client.ConnectAsync(endpoint, ReadOnlyMemory(ConnectHello.encode (hello auth)), cts.Token)
@@ -974,6 +996,7 @@ type Node
                     not p.RevokedByPeer
                     && not (sessions.ContainsKey p.DeviceId)
                     && not (connecting.Contains p.DeviceId)
+                    && not (registering.ContainsKey p.DeviceId)
                     && match backoff.TryGetValue p.DeviceId with
                        | true, b -> b.NextAttempt <= now
                        | _ -> true)
@@ -1410,11 +1433,12 @@ type Node
                   EndPoints = previous |> Option.map (fun p -> p.EndPoints) |> Option.defaultValue []
                   Permissions = previous |> Option.map (fun p -> p.Permissions) |> Option.defaultValue Permission.defaults
                   RevokedByPeer = false }
-            peers.Save(record, token)
-            rememberPeer s info
-            lock gate (fun () -> backoff.Remove record.DeviceId |> ignore)
-            log.LogInformation("Paired with {Peer} ({Name})", record.DeviceId, record.Name)
-            register s
+            registerPeer s (fun () ->
+                peers.Save(record, token)
+                rememberPeer s info
+                lock gate (fun () -> backoff.Remove record.DeviceId |> ignore)
+                log.LogInformation("Paired with {Peer} ({Name})", record.DeviceId, record.Name)
+                register s)
             let stored = peers.TryFind record.DeviceId |> Option.defaultValue record
             fire pairingCompleted stored
             return stored
@@ -1424,15 +1448,18 @@ type Node
     member _.UnpairAsync(deviceId: string) : Task =
         task {
             let session = lock gate (fun () -> match sessions.TryGetValue deviceId with | true, s -> Some s | _ -> None)
-            match session with
-            | Some s ->
-                try
-                    do! s.Send(Unpaired "removed").WaitAsync(TimeSpan.FromSeconds 2.0)
-                with _ -> ()
-                s.Close()
-            | None -> ()
             peers.Remove deviceId
             lock gate (fun () -> backoff.Remove deviceId |> ignore)
+            match session with
+            | Some s ->
+                use deadline = new CancellationTokenSource(TimeSpan.FromSeconds 2.0)
+                try
+                    do! s.Send(Unpaired "removed").WaitAsync(deadline.Token)
+                    // Send completes when queued. The peer closes the session after applying Unpaired.
+                    do! s.Ended.WaitAsync(deadline.Token)
+                with ex -> log.LogDebug(ex, "Unpair notice to {Peer} did not finish", deviceId)
+                s.Close()
+            | None -> ()
             changed ()
         }
 

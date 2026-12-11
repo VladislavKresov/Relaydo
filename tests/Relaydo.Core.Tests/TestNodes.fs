@@ -1,6 +1,7 @@
 module Relaydo.Core.Tests.TestNodes
 
 open System
+open System.Diagnostics
 open System.IO
 open System.Net
 open System.Net.Sockets
@@ -56,10 +57,12 @@ type TestNode(dir: string, name: string, ?port: int, ?simulation: NetworkSimulat
 
 let waitUntil (what: string) (timeout: TimeSpan) (condition: unit -> bool) =
     task {
-        let deadline = DateTime.UtcNow + timeout
-        while not (condition ()) && DateTime.UtcNow < deadline do
+        let timer = Stopwatch.StartNew()
+        let mutable satisfied = condition ()
+        while not satisfied && timer.Elapsed < timeout do
             do! Task.Delay 50
-        Assert.True(condition (), $"Timed out waiting for: {what}")
+            satisfied <- condition ()
+        Assert.True(satisfied, $"Timed out waiting for: {what}")
     }
 
 let started (node: TestNode) =

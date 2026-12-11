@@ -176,20 +176,22 @@ let ``simultaneous dials end with one shared session`` () =
         ()
     }
 
-[<Fact>]
-let ``unpairing removes the device on both sides`` () =
+[<Theory>]
+[<InlineData(false)>]
+[<InlineData(true)>]
+let ``unpairing removes the device on both sides`` (removeFromDialer: bool) =
     task {
         use dirA = new TestDirectory()
         use dirB = new TestDirectory()
-        use! a = started (new TestNode(dirA.Path, "A"))
-        use! b = started (new TestNode(dirB.Path, "B"))
-        let! _ = pairByCode a b
+        let sim () = NetworkSimulation(LatencyMs = 30)
+        use! a = started (new TestNode(dirA.Path, "A", simulation = sim ()))
+        use! b = started (new TestNode(dirB.Path, "B", simulation = sim ()))
+        let! _ = if removeFromDialer then pairByCode b a else pairByCode a b
         do! a.Node.UnpairAsync b.Id
         Assert.True((a.Node.Peers.TryFind b.Id).IsNone)
         do! waitUntil "B forgot A" (TimeSpan.FromSeconds 5.0) (fun () -> (b.Node.Peers.TryFind a.Id).IsNone)
-        do! Task.Delay 600
-        Assert.Empty(a.Node.Sessions)
-        Assert.Empty(b.Node.Sessions)
+        do! waitUntil "both sides closed the session" (TimeSpan.FromSeconds 5.0) (fun () ->
+            a.Node.Sessions.IsEmpty && b.Node.Sessions.IsEmpty)
     }
 
 [<Fact>]
@@ -208,6 +210,40 @@ let ``a device that forgot us is marked revoked`` () =
 
         use! a2 = started (new TestNode(dirA.Path, "A"))
         do! waitUntil "A sees the revocation" (TimeSpan.FromSeconds 10.0) (fun () -> a2.Node.Status b.Id = Revoked)
+    }
+
+[<Fact>]
+let ``reconnect does not start while pairing is saving the peer`` () =
+    task {
+        use dirA = new TestDirectory()
+        use dirB = new TestDirectory()
+        use! a = started (new TestNode(dirA.Path, "A"))
+        use! b = started (new TestNode(dirB.Path, "B"))
+        let saving = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        let release = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        let reconnected = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        use _watch = b.Node.StateChanged.Subscribe(fun () ->
+            if b.Node.Status a.Id = Connecting then reconnected.TrySetResult() |> ignore)
+        use _pause = b.Node.Peers.Changed.Subscribe(fun () ->
+            match b.Node.Peers.TryFind a.Id with
+            | Some peer when not peer.EndPoints.IsEmpty && saving.TrySetResult() ->
+                b.Node.ReconnectNow()
+                release.Task.Wait(TimeSpan.FromSeconds 5.0) |> ignore
+            | _ -> ())
+        let pairing = pairByCode a b
+        let! attempted =
+            task {
+                try
+                    do! saving.Task.WaitAsync(TimeSpan.FromSeconds 5.0)
+                    let! result = Task.WhenAny(reconnected.Task, Task.Delay 750)
+                    return obj.ReferenceEquals(result, reconnected.Task)
+                finally
+                    release.TrySetResult() |> ignore
+            }
+        let! _ = pairing
+        Assert.False(attempted, "the maintenance loop started a second connection during pairing")
+        let! _ = b.Node.PingAsync a.Id
+        ()
     }
 
 [<Fact>]
