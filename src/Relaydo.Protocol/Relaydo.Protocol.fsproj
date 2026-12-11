@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Relaydo wire protocol on top of NetSync: connect data, messages, discovery payload, pairing link. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsTrimmable>true</IsTrimmable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Wire.fs" />
+    <Compile Include="Messages.fs" />
+    <Compile Include="Discovery.fs" />
+    <Compile Include="PairingLink.fs" />
+    <Compile Include="RelayDevices.fs" />
+    <Compile Include="Chat.fs" />
+    <Compile Include="Clipboard.fs" />
+    <Compile Include="Files.fs" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(NetSyncProject)' == ''">
+    <PackageReference Include="NetSync" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(NetSyncProject)' != ''">
+    <ProjectReference Include="$(NetSyncProject)" />
+  </ItemGroup>
+</Project>

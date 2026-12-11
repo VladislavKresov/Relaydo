@@ -1,0 +1,1195 @@
+namespace Relaydo.Core
+
+open System
+open System.Collections.Generic
+open System.IO
+open System.Security.Cryptography
+open System.Text.Json.Nodes
+open System.Threading
+open System.Threading.Channels
+open System.Threading.Tasks
+open Microsoft.Extensions.Logging
+open Relaydo.Protocol
+
+type TransferDirection =
+    | Sending
+    | Receiving
+
+type TransferState =
+    /// Queued or interrupted: continues when the device is online.
+    | Waiting
+    | Running
+    | Completed
+    | Failed of reason: string
+    | Cancelled
+
+/// A transfer as shown to the user.
+type TransferInfo =
+    { Id: Guid
+      PeerId: string
+      Direction: TransferDirection
+      /// "photo.jpg" or "Photos (+12)".
+      Title: string
+      FileCount: int
+      TotalBytes: int64
+      DoneBytes: int64
+      State: TransferState
+      /// Receiving: the folder the files go to.
+      Location: string option
+      CreatedAt: DateTimeOffset }
+
+type internal OutgoingFile =
+    { Source: string
+      Path: string
+      Size: int64 }
+
+type internal Outgoing =
+    { Id: Guid
+      PeerId: string
+      Target: TransferTarget
+      Files: OutgoingFile list
+      CreatedAt: DateTimeOffset
+      mutable State: TransferState
+      mutable Done: int64
+      mutable Cancel: CancellationTokenSource | null }
+
+type internal IncomingFile =
+    { Path: string
+      Size: int64
+      mutable Final: string
+      mutable Done: bool }
+
+type internal Incoming =
+    { Id: Guid
+      PeerId: string
+      /// Folder the entries are placed in.
+      Location: string
+      /// Hidden folder with the partial files, inside Location (same volume: the final move is a rename).
+      Staging: string
+      Files: IncomingFile[]
+      CreatedAt: DateTimeOffset
+      mutable State: TransferState
+      mutable Received: int64
+      /// SHA-256 state of partial files at the moment of the offer, by entry index.
+      Prefix: Dictionary<int, IncrementalHash>
+      mutable Worker: IncomingWorker option }
+
+/// Writes the frames of one transfer from one session to disk, off the network thread.
+/// The queue is bounded: when the disk is slower than the network, the network thread waits and the
+/// sender's window fills up.
+and [<Sealed>] internal IncomingWorker(transfer: Incoming, session: Session, needed: Set<int>, log: ILogger, persist: unit -> unit) =
+    let queue =
+        Channel.CreateBounded<BulkFrame>(
+            BoundedChannelOptions(256, FullMode = BoundedChannelFullMode.Wait, SingleReader = true, SingleWriter = false)
+        )
+    let results = System.Collections.Concurrent.ConcurrentDictionary<int, FileResult>()
+    let allEnded = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+    let mutable current = -1
+    let mutable stream: FileStream | null = null
+    let mutable hash: IncrementalHash | null = null
+    let mutable expected = 0L
+    let mutable broken = false
+    let mutable lastActivity = Environment.TickCount64
+
+    let partOf (index: int) = Path.Combine(transfer.Staging, $"{index}.part")
+
+    let closeStream () =
+        match stream with
+        | null -> ()
+        | s ->
+            try s.Flush(true) with _ -> ()
+            s.Dispose()
+            stream <- null
+
+    let record (index: int) (result: FileResult) =
+        results[index] <- result
+        if needed |> Set.forall results.ContainsKey then allEnded.TrySetResult() |> ignore
+
+    let openEntry (index: int) =
+        closeStream ()
+        if current >= 0 && not (results.ContainsKey current) then record current FileResult.Incomplete
+        current <- index
+        broken <- false
+        let file = transfer.Files[index]
+        Directory.CreateDirectory transfer.Staging |> ignore
+        let part = partOf index
+        let s = new FileStream(part, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read, 1 <<< 16)
+        match transfer.Prefix.TryGetValue index with
+        | true, prefix ->
+            hash <- prefix
+            transfer.Prefix.Remove index |> ignore
+            expected <- s.Length
+        | _ ->
+            hash <- IncrementalHash.CreateHash HashAlgorithmName.SHA256
+            s.SetLength 0L
+            expected <- 0L
+        s.Position <- expected
+        stream <- s
+        if expected > file.Size then broken <- true
+
+    let finishEntry (index: int) (sha: byte[]) =
+        let file = transfer.Files[index]
+        let h = hash
+        closeStream ()
+        current <- -1
+        let part = partOf index
+        let result =
+            if broken || isNull h then
+                FileResult.WriteFailed
+            elif expected <> file.Size then
+                FileResult.Incomplete
+            else
+                let actual = (nonNull h).GetHashAndReset()
+                if not (CryptographicOperations.FixedTimeEquals(ReadOnlySpan actual, ReadOnlySpan sha)) then
+                    log.LogWarning("Transfer {Id}: SHA-256 of {Path} differs; the file will be sent again", transfer.Id, file.Path)
+                    try File.Delete part with _ -> ()
+                    FileResult.HashMismatch
+                else
+                    try
+                        let dir = Path.GetDirectoryName file.Final |> nonNull
+                        Directory.CreateDirectory dir |> ignore
+                        if File.Exists file.Final || Directory.Exists file.Final then
+                            file.Final <- Path.Combine(dir, SafePath.uniqueName dir (Path.GetFileName file.Final |> nonNull) (fun _ -> false))
+                        File.Move(part, file.Final)
+                        file.Done <- true
+                        FileResult.Ok
+                    with ex ->
+                        log.LogWarning(ex, "Transfer {Id}: cannot place {Path}", transfer.Id, file.Final)
+                        FileResult.WriteFailed
+        (match h with
+         | null -> ()
+         | h -> h.Dispose())
+        hash <- null
+        if result <> FileResult.Ok && result <> FileResult.HashMismatch then
+            // Keep what arrived for the next attempt only when it is a clean prefix.
+            if broken then try File.Delete part with _ -> ()
+        record index result
+        persist ()
+
+    let handle (frame: BulkFrame) =
+        Volatile.Write(&lastActivity, Environment.TickCount64)
+        match frame with
+        | Chunk(_, index, offset, data) ->
+            if index <> current then openEntry index
+            if not broken then
+                if offset <> expected || expected + int64 data.Length > transfer.Files[index].Size then
+                    log.LogWarning("Transfer {Id}: chunk of entry {Index} at {Offset}, expected {Expected}", transfer.Id, index, offset, expected)
+                    broken <- true
+                else
+                    (nonNull stream).Write(data.Span)
+                    (nonNull hash).AppendData(data.Span)
+                    expected <- expected + int64 data.Length
+                    Interlocked.Add(&transfer.Received, int64 data.Length) |> ignore
+        | FileEnd(_, index, sha) ->
+            if index <> current then openEntry index
+            finishEntry index sha
+
+    let run () : Task =
+        task {
+            try
+                try
+                    let mutable go = true
+                    while go do
+                        let! more = queue.Reader.WaitToReadAsync()
+                        if not more then
+                            go <- false
+                        else
+                            let mutable frame = Unchecked.defaultof<BulkFrame>
+                            while queue.Reader.TryRead(&frame) do
+                                try
+                                    if not (results.ContainsKey(match frame with | Chunk(_, i, _, _) | FileEnd(_, i, _) -> i)) then
+                                        handle frame
+                                with ex ->
+                                    log.LogWarning(ex, "Transfer {Id}: write failed", transfer.Id)
+                                    broken <- true
+                with ex -> log.LogError(ex, "Transfer {Id}: worker failed", transfer.Id)
+            finally
+                closeStream ()
+                match hash with
+                | null -> ()
+                | h -> h.Dispose()
+                hash <- null
+                allEnded.TrySetResult() |> ignore
+        }
+
+    let completion = Task.Run(Func<Task>(run))
+
+    do if needed.IsEmpty then allEnded.TrySetResult() |> ignore
+
+    member _.Session = session
+
+    /// Called on the network thread; waits while the queue is full. False once the worker stopped.
+    member _.Enqueue(frame: BulkFrame) : bool =
+        if queue.Writer.TryWrite frame then
+            true
+        else
+            try
+                queue.Writer.WriteAsync(frame).AsTask().Wait()
+                true
+            with _ ->
+                false
+
+    /// Waits until every needed entry ended, or until no frame came for `idle`.
+    member _.WaitEndedAsync(idle: TimeSpan, ct: CancellationToken) : Task =
+        task {
+            while not allEnded.Task.IsCompleted && Environment.TickCount64 - Volatile.Read(&lastActivity) < int64 idle.TotalMilliseconds do
+                try
+                    do! allEnded.Task.WaitAsync(TimeSpan.FromSeconds 1.0, ct)
+                with :? TimeoutException ->
+                    ()
+        }
+
+    member _.Result(index: int) : FileResult option =
+        match results.TryGetValue index with
+        | true, r -> Some r
+        | _ -> None
+
+    /// Stops accepting frames and closes the open file (what arrived stays for resuming).
+    member _.StopAsync() : Task =
+        queue.Writer.TryComplete() |> ignore
+        completion
+
+/// Sending and receiving files and folders, browsing shared folders of other devices.
+/// Transfers survive disconnects and restarts: the sender re-offers with the same id and the receiver
+/// answers with how much of each file it already has. Every file is checked with SHA-256.
+[<Sealed>]
+type TransferService
+    (
+        node: Node,
+        initialFolders: SharedFolderStore option,
+        dataDirectory: string,
+        receiveDirectory: unit -> string,
+        loggerFactory: ILoggerFactory
+    ) =
+    static let offerTimeout = TimeSpan.FromMinutes 10.0
+    static let idleTimeout = TimeSpan.FromSeconds 60.0
+    static let maxAttempts = 3
+    static let keepFinished = 50
+    static let stagingPrefix = ".relaydo-"
+
+    let log = loggerFactory.CreateLogger "Relaydo.Files"
+    let gate = obj ()
+    let changed = Event<unit>()
+    let finished = Event<TransferInfo>()
+    let outgoing = Dictionary<Guid, Outgoing>()
+    let incoming = Dictionary<Guid, Incoming>()
+    /// Finished transfers, newest first (for the list on screen).
+    let history = ResizeArray<TransferInfo>()
+    /// Peers whose outgoing queue is being sent.
+    let pumping = Dictionary<string, bool>()
+    /// fs.download tokens we issued: token (hex) -> peer, destination, expiry.
+    let pendingDownloads = Dictionary<string, struct (string * string * DateTimeOffset)>()
+    let mutable lastProgressEvent = DateTimeOffset.MinValue
+
+    let mutable sharedFolders: SharedFolderStore option = None
+
+    let requireSharedFolders () =
+        if sharedFolders.IsNone then invalidOp "Плагин общих папок выключен"
+
+    let transfersDir = Path.Combine(dataDirectory, "transfers")
+    let outgoingFile = Path.Combine(transfersDir, "outgoing.json")
+    let incomingDir = Path.Combine(transfersDir, "incoming")
+
+    let fire (e: Event<'T>) (value: 'T) =
+        try e.Trigger value
+        with ex -> log.LogError(ex, "Transfer event handler failed")
+
+    let changedNow () = fire changed ()
+
+    let progress () =
+        let now = DateTimeOffset.Now
+        if now - lastProgressEvent > TimeSpan.FromMilliseconds 250.0 then
+            lastProgressEvent <- now
+            changedNow ()
+
+    let title (paths: string list) =
+        let tops = paths |> List.map (fun p -> p.Split('/').[0]) |> List.distinct
+        match tops, paths with
+        | [ single ], [ _ ] -> single
+        | [ single ], _ -> $"{single} ({paths.Length} файлов)"
+        | first :: rest, _ -> $"{first} (+{rest.Length})"
+        | [], _ -> "—"
+
+    let infoOfOutgoing (o: Outgoing) =
+        { Id = o.Id
+          PeerId = o.PeerId
+          Direction = Sending
+          Title = title (o.Files |> List.map (fun f -> f.Path))
+          FileCount = o.Files.Length
+          TotalBytes = o.Files |> List.sumBy (fun f -> f.Size)
+          DoneBytes = Interlocked.Read(&o.Done)
+          State = o.State
+          Location = None
+          CreatedAt = o.CreatedAt }
+
+    let infoOfIncoming (i: Incoming) =
+        { Id = i.Id
+          PeerId = i.PeerId
+          Direction = Receiving
+          Title = title (i.Files |> Array.map (fun f -> f.Path) |> List.ofArray)
+          FileCount = i.Files.Length
+          TotalBytes = i.Files |> Array.sumBy (fun f -> f.Size)
+          DoneBytes = Interlocked.Read(&i.Received)
+          State = i.State
+          Location = Some i.Location
+          CreatedAt = i.CreatedAt }
+
+    /// Caller holds the gate.
+    let addHistory (info: TransferInfo) =
+        history.Insert(0, info)
+        if history.Count > keepFinished then history.RemoveAt(history.Count - 1)
+
+    // ------------------------------------------------------------ persistence
+
+    let targetToJson (t: TransferTarget) =
+        let o = JsonObject()
+        match t with
+        | Inbox -> o["kind"] <- JsonValue.Create "inbox"
+        | Requested token ->
+            o["kind"] <- JsonValue.Create "requested"
+            o["token"] <- JsonValue.Create(Convert.ToBase64String token)
+        | Shared(root, dir) ->
+            o["kind"] <- JsonValue.Create "shared"
+            o["root"] <- JsonValue.Create root
+            o["dir"] <- JsonValue.Create dir
+        o
+
+    let targetOfJson (o: JsonObject) =
+        match Json.str o "kind" with
+        | Some "requested" -> Json.str o "token" |> Option.map (fun t -> Requested(Convert.FromBase64String t))
+        | Some "shared" ->
+            match Json.str o "root", Json.str o "dir" with
+            | Some r, Some d -> Some(Shared(r, d))
+            | _ -> None
+        | Some "inbox" -> Some Inbox
+        | _ -> None
+
+    /// Caller holds the gate.
+    let saveOutgoing () =
+        let root = JsonObject()
+        root["version"] <- JsonValue.Create 1
+        root["transfers"] <-
+            Json.ofObjects (
+                outgoing.Values
+                |> Seq.filter (fun o -> o.State = Waiting || o.State = Running)
+                |> Seq.map (fun o ->
+                    let x = JsonObject()
+                    x["id"] <- JsonValue.Create(o.Id.ToString "N")
+                    x["peer"] <- JsonValue.Create o.PeerId
+                    x["target"] <- targetToJson o.Target
+                    x["createdAt"] <- Json.timeValue o.CreatedAt
+                    x["files"] <-
+                        Json.ofObjects (
+                            o.Files
+                            |> List.map (fun f ->
+                                let fo = JsonObject()
+                                fo["source"] <- JsonValue.Create f.Source
+                                fo["path"] <- JsonValue.Create f.Path
+                                fo["size"] <- JsonValue.Create f.Size
+                                fo)
+                        )
+                    x)
+            )
+        try Json.save outgoingFile root
+        with ex -> log.LogWarning(ex, "Cannot save the outgoing transfer queue")
+
+    let loadOutgoing () =
+        match Json.tryLoad outgoingFile with
+        | None -> ()
+        | Some root ->
+            for x in Json.array root "transfers" do
+                let files =
+                    Json.array x "files"
+                    |> List.choose (fun f ->
+                        match Json.str f "source", Json.str f "path", Json.int64 f "size" with
+                        | Some s, Some p, Some n -> Some { Source = s; Path = p; Size = n }
+                        | _ -> None)
+                let target = x["target"] |> function | :? JsonObject as t -> targetOfJson t | _ -> None
+                match Json.guid x "id", Json.str x "peer", target with
+                | Some id, Some peer, Some target when not files.IsEmpty ->
+                    outgoing[id] <-
+                        { Id = id
+                          PeerId = peer
+                          Target = target
+                          Files = files
+                          CreatedAt = Json.time x "createdAt" |> Option.defaultValue DateTimeOffset.Now
+                          State = Waiting
+                          Done = 0L
+                          Cancel = null }
+                | _ -> ()
+
+    let incomingFileOf (id: Guid) = Path.Combine(incomingDir, id.ToString "N" + ".json")
+
+    let saveIncoming (i: Incoming) =
+        let x = JsonObject()
+        x["id"] <- JsonValue.Create(i.Id.ToString "N")
+        x["peer"] <- JsonValue.Create i.PeerId
+        x["location"] <- JsonValue.Create i.Location
+        x["staging"] <- JsonValue.Create i.Staging
+        x["createdAt"] <- Json.timeValue i.CreatedAt
+        x["files"] <-
+            Json.ofObjects (
+                i.Files
+                |> Array.map (fun f ->
+                    let fo = JsonObject()
+                    fo["path"] <- JsonValue.Create f.Path
+                    fo["size"] <- JsonValue.Create f.Size
+                    fo["final"] <- JsonValue.Create f.Final
+                    fo["done"] <- JsonValue.Create f.Done
+                    fo)
+            )
+        try Json.save (incomingFileOf i.Id) x
+        with ex -> log.LogWarning(ex, "Cannot save incoming transfer {Id}", i.Id)
+
+    let deleteStaging (i: Incoming) =
+        try
+            if Directory.Exists i.Staging then Directory.Delete(i.Staging, true)
+        with ex -> log.LogDebug("Cannot delete {Staging}: {Error}", i.Staging, ex.Message)
+
+    let forgetIncoming (i: Incoming) =
+        try File.Delete(incomingFileOf i.Id) with _ -> ()
+        deleteStaging i
+        for KeyValue(_, h) in i.Prefix do
+            h.Dispose()
+        i.Prefix.Clear()
+
+    let loadIncoming () =
+        if Directory.Exists incomingDir then
+            for file in Directory.EnumerateFiles(incomingDir, "*.json") do
+                match Json.tryLoad file with
+                | Some x ->
+                    let files =
+                        Json.array x "files"
+                        |> List.choose (fun f ->
+                            match Json.str f "path", Json.int64 f "size", Json.str f "final" with
+                            | Some p, Some n, Some final ->
+                                Some
+                                    { Path = p
+                                      Size = n
+                                      Final = final
+                                      Done = Json.bool f "done" |> Option.defaultValue false }
+                            | _ -> None)
+                        |> Array.ofList
+                    match Json.guid x "id", Json.str x "peer", Json.str x "location", Json.str x "staging" with
+                    | Some id, Some peer, Some location, Some staging when files.Length > 0 ->
+                        let created = Json.time x "createdAt" |> Option.defaultValue DateTimeOffset.Now
+                        let i =
+                            { Id = id
+                              PeerId = peer
+                              Location = location
+                              Staging = staging
+                              Files = files
+                              CreatedAt = created
+                              State = Waiting
+                              Received = files |> Array.sumBy (fun f -> if f.Done then f.Size else 0L)
+                              Prefix = Dictionary()
+                              Worker = None }
+                        if DateTimeOffset.Now - created > TimeSpan.FromDays 7.0 then
+                            log.LogInformation("Dropping abandoned incoming transfer {Id}", id)
+                            forgetIncoming i
+                        else
+                            incoming[id] <- i
+                    | _ -> try File.Delete file with _ -> ()
+                | None -> ()
+
+    // ------------------------------------------------------------ local files to send
+
+    /// Expands the files and folders the user picked. Folder links are not followed.
+    let expandLocal (paths: string list) : OutgoingFile list =
+        let acc = ResizeArray<OutgoingFile>()
+        let add (f: FileInfo) (entry: string) =
+            if acc.Count >= Files.MaxEntries then invalidOp $"Не больше {Files.MaxEntries} файлов за одну передачу"
+            acc.Add { Source = f.FullName; Path = entry; Size = f.Length }
+        let rec walk (dir: DirectoryInfo) (prefix: string) =
+            let entries =
+                try dir.EnumerateFileSystemInfos() |> Array.ofSeq
+                with :? UnauthorizedAccessException -> [||]
+            for e in entries do
+                match e with
+                | :? DirectoryInfo as d when isNull d.LinkTarget -> walk d (prefix + d.Name + "/")
+                | :? FileInfo as f when isNull f.LinkTarget -> add f (prefix + f.Name)
+                | :? FileInfo as f ->
+                    match f.ResolveLinkTarget true with
+                    | :? FileInfo as t when t.Exists -> add (FileInfo t.FullName) (prefix + f.Name)
+                    | _ -> ()
+                | _ -> ()
+        for p in paths do
+            let full = Path.GetFullPath p
+            if File.Exists full then add (FileInfo full) (Path.GetFileName full |> nonNull)
+            elif Directory.Exists full then
+                let d = DirectoryInfo full
+                let name = match d.Name with | "" -> "folder" | n -> n
+                walk d (name + "/")
+            else invalidArg (nameof paths) $"Не найдено: {full}"
+        if acc.Count = 0 then invalidOp "В выбранных папках нет файлов"
+        List.ofSeq acc
+
+    // ------------------------------------------------------------ sending
+
+    let finishOutgoing (o: Outgoing) (state: TransferState) =
+        let info =
+            lock gate (fun () ->
+                o.State <- state
+                outgoing.Remove o.Id |> ignore
+                saveOutgoing ()
+                let info = infoOfOutgoing o
+                addHistory info
+                info)
+        match state with
+        | Completed -> log.LogInformation("Sent {Title} to {Peer}", info.Title, o.PeerId)
+        | Failed reason -> log.LogWarning("Sending {Title} to {Peer} failed: {Reason}", info.Title, o.PeerId, reason)
+        | _ -> ()
+        changedNow ()
+        fire finished info
+
+    /// Sends one file from its offset; returns when the FileEnd frame is queued.
+    let sendFile (s: Session) (o: Outgoing) (index: int) (file: OutgoingFile) (offset: int64) (ct: CancellationToken) =
+        task {
+            let info = FileInfo file.Source
+            if not info.Exists || info.Length <> file.Size then
+                raise (InvalidDataException $"Файл изменился или удалён: {file.Path}")
+            use stream =
+                new FileStream(
+                    file.Source,
+                    FileMode.Open,
+                    FileAccess.Read,
+                    FileShare.ReadWrite ||| FileShare.Delete,
+                    1 <<< 16,
+                    FileOptions.Asynchronous ||| FileOptions.SequentialScan
+                )
+            use hash = IncrementalHash.CreateHash HashAlgorithmName.SHA256
+            let buffer = Array.zeroCreate<byte> Files.ChunkSize
+            // The receiver continues from `offset`: hash what it already has without sending it.
+            let mutable position = 0L
+            while position < offset do
+                let! n = stream.ReadAsync(buffer.AsMemory(0, int (min (int64 buffer.Length) (offset - position))), ct)
+                if n = 0 then raise (InvalidDataException $"Файл изменился: {file.Path}")
+                hash.AppendData(buffer, 0, n)
+                position <- position + int64 n
+            while position < file.Size do
+                ct.ThrowIfCancellationRequested()
+                let! n = stream.ReadAsync(buffer.AsMemory(0, int (min (int64 buffer.Length) (file.Size - position))), ct)
+                if n = 0 then raise (InvalidDataException $"Файл изменился: {file.Path}")
+                hash.AppendData(buffer, 0, n)
+                do! s.SendOn(Channels.Bulk, Files.encodeChunk o.Id index position (ReadOnlySpan(buffer, 0, n)))
+                position <- position + int64 n
+                Interlocked.Add(&o.Done, int64 n) |> ignore
+                progress ()
+            do! s.SendOn(Channels.Bulk, Files.encodeFileEnd o.Id index (hash.GetHashAndReset()))
+        }
+
+    /// One attempt over one session. Ok true: done; Ok false: some files must be sent again.
+    let attempt (s: Session) (o: Outgoing) (ct: CancellationToken) : Task<Result<bool, string>> =
+        task {
+            let offer =
+                { TransferId = o.Id
+                  Target = o.Target
+                  Entries = o.Files |> List.map (fun f -> { Path = f.Path; Size = f.Size }) }
+            let! replyBytes = s.CallAsync(FileMethods.Offer, Files.encodeOffer offer, offerTimeout, ct)
+            match Files.decodeReply (ReadOnlyMemory replyBytes) with
+            | Error e -> return Error $"Неверный ответ устройства: {e}"
+            | Ok reply when not reply.Accepted -> return Error reply.Reason
+            | Ok reply when reply.Offsets.Length <> o.Files.Length -> return Error "Неверный ответ устройства"
+            | Ok reply ->
+                let offsets = Array.ofList reply.Offsets
+                let files = Array.ofList o.Files
+                for i in 0 .. files.Length - 1 do
+                    if offsets[i] > files[i].Size then offsets[i] <- 0L
+                Interlocked.Exchange(
+                    &o.Done,
+                    Array.fold2 (fun acc (f: OutgoingFile) off -> acc + (if off = ResumeOffset.Done then f.Size else off)) 0L files offsets
+                )
+                |> ignore
+                changedNow ()
+                for i in 0 .. files.Length - 1 do
+                    if offsets[i] <> ResumeOffset.Done then
+                        do! sendFile s o i files[i] offsets[i] ct
+                let! finishBytes = s.CallAsync(FileMethods.Finish, Files.encodeTransferId o.Id, offerTimeout, ct)
+                match Files.decodeFinish (ReadOnlyMemory finishBytes) with
+                | Error e -> return Error $"Неверный ответ устройства: {e}"
+                | Ok finish ->
+                    let bad =
+                        finish.Results
+                        |> List.mapi (fun i r -> i, r)
+                        |> List.filter (fun (_, r) -> r <> FileResult.Ok)
+                    match bad |> List.tryFind (fun (_, r) -> r = FileResult.WriteFailed) with
+                    | _ when bad.IsEmpty -> return Ok true
+                    | Some(i, _) -> return Error $"Получатель не смог записать {files[i].Path}"
+                    | None -> return Ok false
+        }
+
+    let rec pump (peerId: string) =
+        let start =
+            lock gate (fun () ->
+                match pumping.TryGetValue peerId with
+                | true, _ ->
+                    pumping[peerId] <- true
+                    false
+                | _ ->
+                    pumping[peerId] <- false
+                    true)
+        if start then
+            let work () : Task =
+                task {
+                    let mutable go = true
+                    while go do
+                        let next =
+                            lock gate (fun () ->
+                                outgoing.Values
+                                |> Seq.filter (fun o -> o.PeerId = peerId && o.State = Waiting
+                                                        && (sharedFolders.IsSome || o.Target = Inbox))
+                                |> Seq.sortBy (fun o -> o.CreatedAt)
+                                |> Seq.tryHead)
+                        match next, node.TryGetSession peerId with
+                        | Some o, Some s ->
+                            use cts = new CancellationTokenSource()
+                            lock gate (fun () ->
+                                o.State <- Running
+                                o.Cancel <- cts)
+                            changedNow ()
+                            let mutable outcome = None
+                            let mutable tries = 0
+                            while outcome.IsNone do
+                                tries <- tries + 1
+                                try
+                                    match! attempt s o cts.Token with
+                                    | Ok true -> outcome <- Some Completed
+                                    | Ok false when tries < maxAttempts ->
+                                        log.LogInformation("Transfer {Id}: resending files that failed verification", o.Id)
+                                    | Ok false -> outcome <- Some(Failed "Контрольная сумма не совпала после нескольких попыток")
+                                    | Error reason -> outcome <- Some(Failed reason)
+                                with
+                                | :? OperationCanceledException when cts.IsCancellationRequested ->
+                                    outcome <- Some Cancelled
+                                | :? RpcException as ex -> outcome <- Some(Failed ex.Message)
+                                | :? InvalidDataException as ex -> outcome <- Some(Failed ex.Message)
+                                | :? IOException as ex when not s.IsClosed -> outcome <- Some(Failed ex.Message)
+                                | :? UnauthorizedAccessException as ex -> outcome <- Some(Failed ex.Message)
+                                | ex ->
+                                    // The connection dropped: wait for the device and resume.
+                                    log.LogInformation("Transfer {Id} interrupted: {Error}", o.Id, ex.Message)
+                                    outcome <- Some Waiting
+                            lock gate (fun () -> o.Cancel <- null)
+                            match outcome with
+                            | Some Waiting ->
+                                lock gate (fun () -> o.State <- Waiting)
+                                changedNow ()
+                                go <- false
+                            | Some Cancelled ->
+                                finishOutgoing o Cancelled
+                                try
+                                    let! _ = node.CallAsync(peerId, FileMethods.Cancel, Files.encodeTransferId o.Id)
+                                    ()
+                                with _ -> ()
+                            | Some state -> finishOutgoing o state
+                            | None -> ()
+                        | _ -> go <- false
+                    let again =
+                        lock gate (fun () ->
+                            let again = pumping[peerId]
+                            pumping.Remove peerId |> ignore
+                            again)
+                    if again then pump peerId
+                }
+            Task.Run(Func<Task>(work)) |> ignore
+
+    let enqueue (peerId: string) (target: TransferTarget) (files: OutgoingFile list) =
+        if files.Length > Files.MaxEntries then invalidOp $"Не больше {Files.MaxEntries} файлов за одну передачу"
+        let o =
+            { Id = Guid.NewGuid()
+              PeerId = peerId
+              Target = target
+              Files = files
+              CreatedAt = DateTimeOffset.Now
+              State = Waiting
+              Done = 0L
+              Cancel = null }
+        lock gate (fun () ->
+            outgoing[o.Id] <- o
+            saveOutgoing ())
+        changedNow ()
+        pump peerId
+        o.Id
+
+    // ------------------------------------------------------------ receiving
+
+    let stopWorker (i: Incoming) =
+        match i.Worker with
+        | Some w ->
+            i.Worker <- None
+            w.StopAsync()
+        | None -> Task.CompletedTask
+
+    let finishIncoming (i: Incoming) (state: TransferState) =
+        let info =
+            lock gate (fun () ->
+                i.State <- state
+                incoming.Remove i.Id |> ignore
+                let info = infoOfIncoming i
+                addHistory info
+                info)
+        // Files that already arrived stay; partial ones go with the staging folder.
+        forgetIncoming i
+        match state with
+        | Completed -> log.LogInformation("Received {Title} from {Peer} into {Location}", info.Title, i.PeerId, i.Location)
+        | _ -> ()
+        changedNow ()
+        fire finished info
+
+    let hasFreeSpace (folder: string) (bytes: int64) =
+        try
+            let root = Path.GetPathRoot(Path.GetFullPath folder)
+            match root with
+            | null
+            | "" -> true
+            | r ->
+                let drive = DriveInfo r
+                not drive.IsReady || drive.AvailableFreeSpace > bytes + 64L * 1024L * 1024L
+        with _ ->
+            true
+
+    /// Places the entries of a new transfer under the folder: safe names, no overwriting.
+    let planFiles (location: string) (entries: FileEntry list) : Result<IncomingFile[], string> =
+        let renamedTop = Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        let taken = HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        let mutable error = None
+        let files =
+            entries
+            |> List.map (fun e ->
+                match SafePath.sanitizeRelative e.Path with
+                | Error reason ->
+                    error <- Some reason
+                    None
+                | Ok parts ->
+                    let top = parts.Head
+                    let newTop =
+                        match renamedTop.TryGetValue top with
+                        | true, t -> t
+                        | _ ->
+                            let t = SafePath.uniqueName location top (fun n -> renamedTop.ContainsValue n)
+                            renamedTop[top] <- t
+                            t
+                    let parts = newTop :: parts.Tail
+                    match SafePath.resolveUnder location parts with
+                    | Error reason ->
+                        error <- Some reason
+                        None
+                    | Ok full ->
+                        // Two entries that became the same name after cleaning.
+                        let mutable final = full
+                        let mutable n = 1
+                        while not (taken.Add final) do
+                            let dir = Path.GetDirectoryName full |> nonNull
+                            let ext = Path.GetExtension full
+                            final <- Path.Combine(dir, $"{Path.GetFileNameWithoutExtension full} ({n}){ext}")
+                            n <- n + 1
+                        Some
+                            { Path = e.Path
+                              Size = e.Size
+                              Final = final
+                              Done = false })
+        match error with
+        | Some e -> Error e
+        | None -> Ok(files |> List.choose id |> Array.ofList)
+
+    /// Where a new transfer from this peer goes, or why it is refused.
+    let destinationFor (peer: PeerRecord) (target: TransferTarget) : Result<string, string> =
+        match target with
+        | Inbox ->
+            if Permission.has Permission.ReceiveFiles peer.Permissions then
+                let dir = receiveDirectory ()
+                Directory.CreateDirectory dir |> ignore
+                Ok dir
+            else
+                Error "Это устройство не разрешает присылать ему файлы"
+        | Requested token ->
+            let key = Convert.ToHexString token
+            lock gate (fun () ->
+                match pendingDownloads.TryGetValue key with
+                | true, struct (p, dest, expires) when p = peer.DeviceId && expires > DateTimeOffset.Now ->
+                    pendingDownloads.Remove key |> ignore
+                    Directory.CreateDirectory dest |> ignore
+                    Ok dest
+                | _ -> Error "Неизвестный запрос на скачивание")
+        | Shared(rootId, dir) ->
+            if not (Permission.has Permission.WriteFiles peer.Permissions) then
+                Error "Нет разрешения на запись в общие папки"
+            else
+                match sharedFolders |> Option.bind (fun folders -> folders.TryFind rootId) with
+                | None -> Error "Общая папка не найдена"
+                | Some f when not f.Writable -> Error "Общая папка только для чтения"
+                | Some f ->
+                    match SharedFolderAccess.resolve f dir with
+                    | Ok full when Directory.Exists full -> Ok full
+                    | Ok _ -> Error "Папка не найдена"
+                    | Error e -> Error e
+
+    let sameEntries (i: Incoming) (entries: FileEntry list) =
+        entries.Length = i.Files.Length
+        && List.forall2 (fun (e: FileEntry) (f: IncomingFile) -> e.Path = f.Path && e.Size = f.Size) entries (List.ofArray i.Files)
+
+    /// How much of each entry is already here; hashes the partial files (may take a while: not on the network thread).
+    let resumeOffsets (i: Incoming) : int64 list =
+        for KeyValue(_, h) in i.Prefix do
+            h.Dispose()
+        i.Prefix.Clear()
+        let mutable received = 0L
+        let offsets =
+            i.Files
+            |> Array.mapi (fun index f ->
+                if f.Done then
+                    received <- received + f.Size
+                    ResumeOffset.Done
+                else
+                    let part = Path.Combine(i.Staging, $"{index}.part")
+                    let length = if File.Exists part then FileInfo(part).Length else 0L
+                    if length = 0L || length > f.Size then
+                        0L
+                    else
+                        let h = IncrementalHash.CreateHash HashAlgorithmName.SHA256
+                        use s = new FileStream(part, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, 1 <<< 16, FileOptions.SequentialScan)
+                        let buffer = Array.zeroCreate<byte> (1 <<< 16)
+                        let mutable left = length
+                        while left > 0L do
+                            let n = s.Read(buffer, 0, int (min left (int64 buffer.Length)))
+                            if n = 0 then left <- 0L
+                            else
+                                h.AppendData(buffer, 0, n)
+                                left <- left - int64 n
+                        i.Prefix[index] <- h
+                        received <- received + length
+                        length)
+            |> List.ofArray
+        Interlocked.Exchange(&i.Received, received) |> ignore
+        offsets
+
+    let refuse (reason: string) =
+        Task.FromResult(Files.encodeReply { Accepted = false; Reason = reason; Offsets = [] })
+
+    let onOffer (ctx: RpcContext) (payload: byte[]) : Task<byte[]> =
+        match Files.decodeOffer (ReadOnlyMemory payload) with
+        | Error e -> Task.FromException<byte[]>(InvalidDataException $"Повреждённое предложение: {e}")
+        | Ok offer ->
+            task {
+                let peer = ctx.Peer
+                let existing = lock gate (fun () -> match incoming.TryGetValue offer.TransferId with | true, i -> Some i | _ -> None)
+                let prepared: Result<Incoming, string> =
+                    match existing with
+                    | _ when sharedFolders.IsNone && offer.Target <> Inbox ->
+                        Error "Плагин общих папок выключен"
+                    | Some i when sharedFolders.IsNone && not (String.Equals(Path.GetFullPath i.Location, Path.GetFullPath(receiveDirectory ()), if OperatingSystem.IsWindows() then StringComparison.OrdinalIgnoreCase else StringComparison.Ordinal)) ->
+                        Error "Передача ожидает включения общих папок или прежней папки приёма"
+                    | Some i when i.PeerId <> peer.DeviceId -> Error "Неизвестная передача"
+                    | Some i when not (sameEntries i offer.Entries) -> Error "Список файлов передачи изменился"
+                    | Some i -> Ok i
+                    | None ->
+                        destinationFor peer offer.Target
+                        |> Result.bind (fun location ->
+                            planFiles location offer.Entries
+                            |> Result.map (fun files ->
+                                { Id = offer.TransferId
+                                  PeerId = peer.DeviceId
+                                  Location = location
+                                  Staging = Path.Combine(location, stagingPrefix + offer.TransferId.ToString("N").Substring(0, 12))
+                                  Files = files
+                                  CreatedAt = DateTimeOffset.Now
+                                  State = Waiting
+                                  Received = 0L
+                                  Prefix = Dictionary()
+                                  Worker = None }))
+                match prepared with
+                | Error reason ->
+                    log.LogInformation("Refused files from {Peer}: {Reason}", peer.DeviceId, reason)
+                    return! refuse reason
+                | Ok i ->
+                    do! stopWorker i
+                    let offsets = resumeOffsets i
+                    let remaining =
+                        List.fold2 (fun acc (f: IncomingFile) off -> if off = ResumeOffset.Done then acc else acc + f.Size - off) 0L (List.ofArray i.Files) offsets
+                    if not (hasFreeSpace i.Location remaining) then
+                        return! refuse "Недостаточно места на диске получателя"
+                    else
+                        let needed =
+                            offsets |> List.indexed |> List.choose (fun (index, off) -> if off = ResumeOffset.Done then None else Some index) |> Set.ofList
+                        Directory.CreateDirectory i.Staging |> ignore
+                        try File.SetAttributes(i.Staging, File.GetAttributes i.Staging ||| FileAttributes.Hidden) with _ -> ()
+                        let worker = IncomingWorker(i, ctx.Session, needed, log, (fun () -> saveIncoming i))
+                        lock gate (fun () ->
+                            i.Worker <- Some worker
+                            i.State <- Running
+                            incoming[i.Id] <- i)
+                        saveIncoming i
+                        changedNow ()
+                        let already = Interlocked.Read(&i.Received)
+                        if already > 0L then
+                            log.LogInformation("Resuming transfer {Id} from {Peer}: {Bytes} bytes already here", i.Id, peer.DeviceId, already)
+                        else
+                            log.LogInformation("Receiving {Count} files from {Peer} into {Location}", i.Files.Length, peer.DeviceId, i.Location)
+                        return Files.encodeReply { Accepted = true; Reason = ""; Offsets = offsets }
+            }
+
+    let onFinish (ctx: RpcContext) (payload: byte[]) : Task<byte[]> =
+        task {
+            match Files.decodeTransferId (ReadOnlyMemory payload) with
+            | Error e -> return raise (InvalidDataException e)
+            | Ok id ->
+                let i = lock gate (fun () -> match incoming.TryGetValue id with | true, i -> Some i | _ -> None)
+                match i with
+                | Some i when i.PeerId = ctx.Peer.DeviceId ->
+                    match i.Worker with
+                    | None -> return raise (InvalidOperationException "Передача не активна")
+                    | Some w ->
+                        do! w.WaitEndedAsync(idleTimeout, ctx.CancellationToken)
+                        let results =
+                            i.Files
+                            |> Array.mapi (fun index f ->
+                                if f.Done then FileResult.Ok
+                                else w.Result index |> Option.defaultValue FileResult.Incomplete)
+                            |> List.ofArray
+                        if results |> List.forall (fun r -> r = FileResult.Ok) then
+                            do! stopWorker i
+                            finishIncoming i Completed
+                        else
+                            saveIncoming i
+                        return Files.encodeFinish { Results = results }
+                | _ -> return raise (InvalidOperationException "Неизвестная передача")
+        }
+
+    let onCancel (ctx: RpcContext) (payload: byte[]) : Task<byte[]> =
+        task {
+            match Files.decodeTransferId (ReadOnlyMemory payload) with
+            | Error e -> return raise (InvalidDataException e)
+            | Ok id ->
+                let o, i =
+                    lock gate (fun () ->
+                        (match outgoing.TryGetValue id with | true, o when o.PeerId = ctx.Peer.DeviceId -> Some o | _ -> None),
+                        (match incoming.TryGetValue id with | true, i when i.PeerId = ctx.Peer.DeviceId -> Some i | _ -> None))
+                match o with
+                | Some o ->
+                    match lock gate (fun () -> o.Cancel) with
+                    | null -> finishOutgoing o Cancelled
+                    | cts -> cts.Cancel()
+                | None -> ()
+                match i with
+                | Some i ->
+                    do! stopWorker i
+                    finishIncoming i Cancelled
+                | None -> ()
+                return [||]
+        }
+
+    let onBulk (s: Session) (data: byte[]) =
+        match Files.decodeFrame (ReadOnlyMemory data) with
+        | Error reason -> log.LogDebug("{Session}: bad bulk frame ({Reason})", s, reason)
+        | Ok frame ->
+            let id = match frame with | Chunk(id, _, _, _) | FileEnd(id, _, _) -> id
+            let worker =
+                lock gate (fun () ->
+                    match incoming.TryGetValue id with
+                    | true, i when i.PeerId = s.PeerDeviceId ->
+                        match i.Worker with
+                        | Some w when obj.ReferenceEquals(w.Session, s) -> Some w
+                        | _ -> None
+                    | _ -> None)
+            match worker with
+            | Some w -> w.Enqueue frame |> ignore
+            | None -> ()
+
+    /// The session ended: what arrived stays in the staging folder until the sender resumes.
+    let onPeerDisconnected (peerId: string) =
+        let stopped =
+            lock gate (fun () ->
+                incoming.Values
+                |> Seq.filter (fun i -> i.PeerId = peerId && i.Worker.IsSome)
+                |> List.ofSeq)
+        for i in stopped do
+            (stopWorker i)
+                .ContinueWith(fun (_: Task) ->
+                    lock gate (fun () -> if i.State = Running then i.State <- Waiting)
+                    saveIncoming i
+                    changedNow ())
+            |> ignore
+
+    // ------------------------------------------------------------ shared folders (serving)
+
+    let onRoots (_: RpcContext) (_: byte[]) : Task<byte[]> =
+        sharedFolders.Value.All
+        |> List.map (fun f -> { Id = f.Id; Name = f.Name; Writable = f.Writable })
+        |> Files.encodeRoots
+        |> Task.FromResult
+
+    let onList (_: RpcContext) (payload: byte[]) : Task<byte[]> =
+        match Files.decodeListRequest (ReadOnlyMemory payload) with
+        | Error e -> Task.FromException<byte[]>(InvalidDataException e)
+        | Ok req ->
+            match sharedFolders.Value.TryFind req.RootId with
+            | None -> Task.FromException<byte[]>(InvalidOperationException "Общая папка не найдена")
+            | Some f ->
+                match SharedFolderAccess.list f req.Path with
+                | Ok reply ->
+                    let visible = reply.Entries |> List.filter (fun e -> not (e.Name.StartsWith stagingPrefix))
+                    Task.FromResult(Files.encodeList { reply with Entries = visible })
+                | Error e -> Task.FromException<byte[]>(InvalidOperationException e)
+
+    let onDownload (ctx: RpcContext) (payload: byte[]) : Task<byte[]> =
+        match Files.decodeDownload (ReadOnlyMemory payload) with
+        | Error e -> Task.FromException<byte[]>(InvalidDataException e)
+        | Ok req ->
+            match sharedFolders.Value.TryFind req.RootId with
+            | None -> Task.FromException<byte[]>(InvalidOperationException "Общая папка не найдена")
+            | Some f ->
+                match SharedFolderAccess.collect f req.Paths with
+                | Error e -> Task.FromException<byte[]>(InvalidOperationException e)
+                | Ok sources ->
+                    let files =
+                        sources
+                        |> List.filter (fun x -> not (x.EntryPath.Split('/') |> Array.exists (fun p -> p.StartsWith stagingPrefix)))
+                        |> List.map (fun x -> { Source = x.FullPath; Path = x.EntryPath; Size = x.Size })
+                    if files.IsEmpty then
+                        Task.FromException<byte[]>(InvalidOperationException "Нет файлов для отправки")
+                    else
+                        let id = enqueue ctx.Peer.DeviceId (Requested req.Token) files
+                        Task.FromResult(Files.encodeTransferId id)
+
+    let enableSharedFolders (store: SharedFolderStore) =
+        if sharedFolders.IsSome then invalidOp "Shared folders already enabled"
+        sharedFolders <- Some store
+        node.RegisterRpc(FileMethods.Roots, Permission.BrowseFiles, onRoots)
+        node.RegisterRpc(FileMethods.ListDir, Permission.BrowseFiles, onList)
+        node.RegisterRpc(FileMethods.Download, Permission.BrowseFiles, onDownload)
+        node.AddCapability "shared-folders/1"
+
+    do
+        lock gate (fun () ->
+            loadOutgoing ()
+            loadIncoming ())
+        node.RegisterRpc(FileMethods.Offer, Permission.None, onOffer) // checked per target
+        node.RegisterRpc(FileMethods.Finish, Permission.None, onFinish)
+        node.RegisterRpc(FileMethods.Cancel, Permission.None, onCancel)
+        node.RegisterChannel(Channels.Bulk, onBulk)
+        node.AddCapability "files/1"
+        node.PeerConnected.Add(fun s -> pump s.PeerDeviceId)
+        node.PeerDisconnected.Add onPeerDisconnected
+        initialFolders |> Option.iter enableSharedFolders
+
+    member internal _.EnableSharedFolders(store: SharedFolderStore) = enableSharedFolders store
+
+    /// Raised on any change of the list; progress changes are throttled to a few per second.
+    [<CLIEvent>]
+    member _.Changed = changed.Publish
+
+    /// A transfer completed, failed or was cancelled.
+    [<CLIEvent>]
+    member _.Finished = finished.Publish
+
+    /// Active transfers first (oldest first), then finished ones (newest first).
+    member _.Transfers: TransferInfo list =
+        lock gate (fun () ->
+            let active =
+                Seq.append (outgoing.Values |> Seq.map infoOfOutgoing) (incoming.Values |> Seq.map infoOfIncoming)
+                |> Seq.sortBy (fun t -> t.CreatedAt)
+                |> List.ofSeq
+            active @ List.ofSeq history)
+
+    /// Sends files and folders to the device's receive folder. Queued while the device is offline.
+    member _.SendAsync(peerId: string, paths: string list) : Task<Guid> =
+        task {
+            if (node.Peers.TryFind peerId).IsNone then invalidOp "Устройство не спарено"
+            let! files = Task.Run(fun () -> expandLocal paths)
+            return enqueue peerId Inbox files
+        }
+
+    /// Uploads into a directory of the device's writable shared folder.
+    member _.UploadAsync(peerId: string, rootId: string, directory: string, paths: string list) : Task<Guid> =
+        task {
+            requireSharedFolders ()
+            if (node.Peers.TryFind peerId).IsNone then invalidOp "Устройство не спарено"
+            let! files = Task.Run(fun () -> expandLocal paths)
+            return enqueue peerId (Shared(rootId, directory)) files
+        }
+
+    /// Asks the device to send files of its shared folder here (into `destination`, default: the receive folder).
+    member _.DownloadAsync(peerId: string, rootId: string, paths: string list, ?destination: string) : Task<Guid> =
+        task {
+            requireSharedFolders ()
+            let token = RandomNumberGenerator.GetBytes Files.TokenSize
+            let dest = defaultArg destination (receiveDirectory ())
+            lock gate (fun () ->
+                for KeyValue(k, struct (_, _, expires)) in List.ofSeq pendingDownloads do
+                    if expires < DateTimeOffset.Now then pendingDownloads.Remove k |> ignore
+                pendingDownloads[Convert.ToHexString token] <- struct (peerId, dest, DateTimeOffset.Now + TimeSpan.FromMinutes 10.0))
+            let! reply =
+                node.CallAsync(peerId, FileMethods.Download, Files.encodeDownload { RootId = rootId; Paths = paths; Token = token })
+            match Files.decodeTransferId (ReadOnlyMemory reply) with
+            | Ok id -> return id
+            | Error e -> return raise (InvalidDataException e)
+        }
+
+    member _.GetRootsAsync(peerId: string) : Task<SharedRoot list> =
+        task {
+            requireSharedFolders ()
+            let! reply = node.CallAsync(peerId, FileMethods.Roots, [||])
+            match Files.decodeRoots (ReadOnlyMemory reply) with
+            | Ok roots -> return roots
+            | Error e -> return raise (InvalidDataException e)
+        }
+
+    member _.ListAsync(peerId: string, rootId: string, path: string) : Task<ListReply> =
+        task {
+            requireSharedFolders ()
+            let! reply = node.CallAsync(peerId, FileMethods.ListDir, Files.encodeListRequest { RootId = rootId; Path = path })
+            match Files.decodeList (ReadOnlyMemory reply) with
+            | Ok list -> return list
+            | Error e -> return raise (InvalidDataException e)
+        }
+
+    /// Stops a transfer on both sides. Files that already arrived stay; partial files are deleted.
+    member _.CancelAsync(id: Guid) : Task =
+        task {
+            let o, i =
+                lock gate (fun () ->
+                    (match outgoing.TryGetValue id with | true, o -> Some o | _ -> None),
+                    (match incoming.TryGetValue id with | true, i -> Some i | _ -> None))
+            match o with
+            | Some o ->
+                match lock gate (fun () -> o.Cancel) with
+                | null ->
+                    finishOutgoing o Cancelled
+                    try
+                        let! _ = node.CallAsync(o.PeerId, FileMethods.Cancel, Files.encodeTransferId id, TimeSpan.FromSeconds 5.0)
+                        ()
+                    with _ -> ()
+                | cts -> cts.Cancel() // the pump tells the receiver
+            | None -> ()
+            match i with
+            | Some i ->
+                do! stopWorker i
+                finishIncoming i Cancelled
+                try
+                    let! _ = node.CallAsync(i.PeerId, FileMethods.Cancel, Files.encodeTransferId id, TimeSpan.FromSeconds 5.0)
+                    ()
+                with _ -> ()
+            | None -> ()
+        }
+
+    /// Closes open files and stops sending (call before disposing the node). Everything resumes on the next start.
+    member _.StopAsync() : Task =
+        task {
+            let receiving = lock gate (fun () -> incoming.Values |> Seq.filter (fun i -> i.Worker.IsSome) |> List.ofSeq)
+            // Shutting down is not a user cancel: senders just wait for the next start (the node going away
+            // interrupts them).
+            lock gate (fun () ->
+                for o in outgoing.Values do
+                    o.Cancel <- null
+                    if o.State = Running then o.State <- Waiting
+                saveOutgoing ())
+            for i in receiving do
+                do! stopWorker i
+                lock gate (fun () -> if i.State = Running then i.State <- Waiting)
+                saveIncoming i
+        }
+
+    /// Removes finished transfers from the list.
+    member _.ClearFinished() =
+        lock gate (fun () -> history.Clear())
+        changedNow ()

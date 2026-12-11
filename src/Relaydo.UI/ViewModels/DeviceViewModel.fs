@@ -1,0 +1,370 @@
+namespace Relaydo.ViewModels
+
+open System
+open System.Collections.ObjectModel
+open System.Threading.Tasks
+open CommunityToolkit.Mvvm.Input
+open Relaydo.Core
+open Relaydo.Protocol
+
+/// One chat bubble.
+type ChatItemViewModel(message: ChatMessage, retry: Guid -> unit) =
+    inherit ViewModelBase()
+    let retryCommand = RelayCommand(fun () -> retry message.Id)
+
+    member _.Id = message.Id
+    member _.Text = message.Text
+    member _.IsOutgoing = message.Direction = Outgoing
+    member _.IsIncoming = message.Direction = Incoming
+    member _.TimeText = message.At.LocalDateTime.ToString("g")
+
+    member _.StateText =
+        match message.Direction, message.State with
+        | Incoming, _ -> ""
+        | Outgoing, Pending -> "ждёт отправки"
+        | Outgoing, Delivered -> "доставлено"
+        | Outgoing, Refused reason -> $"не принято: {reason}"
+
+    member _.CanRetry =
+        match message.State with
+        | Refused _ -> true
+        | _ -> false
+
+    member _.RetryCommand = retryCommand
+
+/// A file or folder in a shared folder of the other device.
+type RemoteEntryViewModel(entry: DirEntry, openDir: string -> unit, download: string -> unit) =
+    inherit ViewModelBase()
+    let openCommand = RelayCommand(fun () -> openDir entry.Name)
+    let downloadCommand = RelayCommand(fun () -> download entry.Name)
+
+    member _.Name = entry.Name
+    member _.IsDirectory = entry.IsDirectory
+    member _.Icon = if entry.IsDirectory then "📁" else "📄"
+    member _.SizeText = if entry.IsDirectory then "" else Format.bytes entry.Size
+    member _.ModifiedText = entry.Modified.LocalDateTime.ToString("g")
+    member _.OpenCommand = openCommand
+    member _.DownloadCommand = downloadCommand
+
+/// The page of one paired device: permissions, chat, sending files, its shared folders.
+type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServices | null, report: string -> unit) as this =
+    inherit ViewModelBase()
+
+    let node = runtime.Node
+    let chat = runtime.Chat
+    let clipboard = runtime.Clipboard
+    let transfers = runtime.Transfers
+    let files () = transfers |> Option.defaultWith (fun () -> invalidOp "Плагин передачи файлов выключен")
+    let messages = ObservableCollection<ChatItemViewModel>()
+    let roots = ObservableCollection<SharedRoot>()
+    let entries = ObservableCollection<RemoteEntryViewModel>()
+
+    let mutable draft = ""
+    let mutable selectedRoot: SharedRoot option = None
+    let mutable remotePath = ""
+    let mutable remoteMessage = ""
+    let mutable remoteBusy = false
+    let mutable dropHint = false
+
+    let peer () = node.Peers.TryFind deviceId
+    let permissions () = peer () |> Option.map (fun p -> p.Permissions) |> Option.defaultValue Permission.None
+
+    let setPermission (flag: Permission) (on: bool) =
+        let current = permissions ()
+        node.SetPermissions(deviceId, (if on then current ||| flag else current &&& ~~~flag))
+
+    let attempt (action: unit -> Task) : Task =
+        task {
+            try
+                do! action ()
+            with ex ->
+                report $"Ошибка: {ex.Message}"
+        }
+
+    /// What is on screen: rebuilt only when ids or delivery states change.
+    let mutable rendered: (Guid * DeliveryState) list = []
+
+    let refreshChat () =
+        chat |> Option.iter (fun chat ->
+            let history = chat.History deviceId
+            let current = history |> List.map (fun m -> m.Id, m.State)
+            if current <> rendered then
+                rendered <- current
+                messages.Clear()
+                for m in history do
+                    messages.Add(ChatItemViewModel(m, fun id -> chat.Retry(deviceId, id))))
+
+    let joinPath (parent: string) (name: string) = if parent = "" then name else parent + "/" + name
+
+    let loadDirectory (path: string) : Task =
+        task {
+            match selectedRoot with
+            | None -> ()
+            | Some root ->
+                this.RemoteBusy <- true
+                try
+                    try
+                        let! listing = (files ()).ListAsync(deviceId, root.Id, path)
+                        entries.Clear()
+                        for e in listing.Entries do
+                            entries.Add(
+                                RemoteEntryViewModel(
+                                    e,
+                                    (fun name -> this.OpenRemote(joinPath path name)),
+                                    (fun name -> this.DownloadRemote(joinPath path name))
+                                )
+                            )
+                        this.RemotePath <- path
+                        this.RemoteMessage <-
+                            if listing.Truncated then $"Показаны первые {listing.Entries.Length} элементов"
+                            elif listing.Entries.IsEmpty then "Папка пуста"
+                            else ""
+                    with ex ->
+                        this.RemoteMessage <- ex.Message
+                finally
+                    this.RemoteBusy <- false
+        }
+
+    let loadRoots () : Task =
+        task {
+            this.RemoteBusy <- true
+            try
+                try
+                    let! list = (files ()).GetRootsAsync deviceId
+                    roots.Clear()
+                    for r in list do
+                        roots.Add r
+                    entries.Clear()
+                    this.RemoteMessage <- if list.IsEmpty then "Устройство ничего не раздаёт" else ""
+                    this.SelectedRoot <- (match list with r :: _ -> box r | [] -> null)
+                with
+                | :? RpcException as ex when ex.Status = RpcStatus.Forbidden ->
+                    this.RemoteMessage <- "Устройство не разрешило этому устройству просматривать свои папки"
+                | ex -> this.RemoteMessage <- ex.Message
+            finally
+                this.RemoteBusy <- false
+        }
+
+    let send () =
+        let text = draft.Trim()
+        match chat with
+        | Some chat when text.Length > 0 ->
+            try
+                chat.Send(deviceId, text) |> ignore
+                this.Draft <- ""
+                refreshChat ()
+            with ex ->
+                report ex.Message
+        | _ -> ()
+
+    let sendPaths (paths: string list) : Task =
+        attempt (fun () ->
+            task {
+                if not paths.IsEmpty then
+                    let! _ = (files ()).SendAsync(deviceId, paths)
+                    report (
+                        if node.Status deviceId = Online then "Отправка началась — см. «Передачи»"
+                        else "Устройство не в сети: файлы уйдут, когда оно подключится"
+                    )
+            })
+
+    let pickAndSend (folder: bool) : Task =
+        task {
+            match ui () with
+            | null -> ()
+            | services ->
+                if folder then
+                    match! services.PickFolderAsync "Папка для отправки" with
+                    | Some path -> do! sendPaths [ path ]
+                    | None -> ()
+                else
+                    let! paths = services.PickFilesAsync "Файлы для отправки"
+                    do! sendPaths paths
+        }
+
+    let upload () : Task =
+        attempt (fun () ->
+            task {
+                match ui (), selectedRoot with
+                | NonNull services, Some root ->
+                    let! paths = services.PickFilesAsync $"Загрузить в «{root.Name}»"
+                    if not paths.IsEmpty then
+                        let! _ = (files ()).UploadAsync(deviceId, root.Id, remotePath, paths)
+                        report "Загрузка началась — см. «Передачи»"
+                | _ -> ()
+            })
+
+    let sendClipboardCommand =
+        AsyncRelayCommand(fun () ->
+            attempt (fun () ->
+                task {
+                    match clipboard with
+                    | None -> ()
+                    | Some service ->
+                        do! service.SendAsync deviceId
+                        let name = peer () |> Option.map (fun record -> record.Name) |> Option.defaultValue deviceId
+                        report $"Текст скопирован в буфер обмена «{name}»"
+                }))
+
+    let sendCommand = RelayCommand(send)
+    let sendFilesCommand = AsyncRelayCommand(fun () -> pickAndSend false)
+    let sendFolderCommand = AsyncRelayCommand(fun () -> pickAndSend true)
+    let loadRootsCommand = AsyncRelayCommand(fun () -> loadRoots ())
+    let upCommand =
+        AsyncRelayCommand(fun () ->
+            match remotePath.LastIndexOf '/' with
+            | -1 when remotePath = "" -> Task.CompletedTask
+            | -1 -> loadDirectory ""
+            | i -> loadDirectory (remotePath.Substring(0, i)))
+    let downloadFolderCommand = RelayCommand(fun () -> this.DownloadRemote remotePath)
+    let uploadCommand = AsyncRelayCommand(fun () -> upload ())
+    let clearChatCommand = RelayCommand(fun () ->
+        chat |> Option.iter (fun c -> c.ClearHistory deviceId)
+        refreshChat ())
+
+    do refreshChat ()
+
+    member _.DeviceId = deviceId
+    member _.Name = peer () |> Option.map (fun p -> p.Name) |> Option.defaultValue deviceId
+    member _.ShortId = Format.shortId deviceId
+    member _.Platform = peer () |> Option.map (fun p -> p.Platform) |> Option.defaultValue ""
+
+    member _.StatusText =
+        match node.Status deviceId with
+        | Online when node.TryGetSession deviceId |> Option.exists (fun s -> s.IsRelayed) -> "в сети через другое устройство"
+        | Online -> "в сети"
+        | Connecting -> "подключение…"
+        | Offline -> "не в сети"
+        | Revoked -> "удалило сопряжение"
+
+    member _.HasChat = chat.IsSome
+    member _.HasClipboard = clipboard.IsSome
+    member _.HasFiles = transfers.IsSome
+    member _.HasSharedFolders = runtime.SharedFolders.IsSome
+    member _.HasRelay = runtime.Plugins.IsActive "relay"
+
+    member _.IsOnline = node.Status deviceId = Online
+
+    // ---- what this device may do here
+    member _.AllowMessages
+        with get () = Permission.has Permission.Messages (permissions ())
+        and set v = setPermission Permission.Messages v
+
+    member _.AllowClipboard
+        with get () = Permission.has Permission.Clipboard (permissions ())
+        and set v = setPermission Permission.Clipboard v
+
+    member _.SendClipboardCommand = sendClipboardCommand
+
+    member _.AllowReceiveFiles
+        with get () = Permission.has Permission.ReceiveFiles (permissions ())
+        and set v = setPermission Permission.ReceiveFiles v
+
+    member _.AllowBrowse
+        with get () = Permission.has Permission.BrowseFiles (permissions ())
+        and set v = setPermission Permission.BrowseFiles v
+
+    member _.AllowWrite
+        with get () = Permission.has Permission.WriteFiles (permissions ())
+        and set v = setPermission Permission.WriteFiles v
+
+    member _.AllowRelay
+        with get () = Permission.has Permission.Relay (permissions ())
+        and set v = setPermission Permission.Relay v
+
+    member _.ShareViaRelay
+        with get () = Permission.has Permission.ShareViaRelay (permissions ())
+        and set v = setPermission Permission.ShareViaRelay v
+
+    // ---- chat
+    member _.Messages = messages
+
+    member _.Draft
+        with get () = draft
+        and set v = this.SetProperty(&draft, v) |> ignore
+
+    member _.SendCommand = sendCommand
+    member _.ClearChatCommand = clearChatCommand
+
+    // ---- files
+    member _.SendFilesCommand = sendFilesCommand
+    member _.SendFolderCommand = sendFolderCommand
+
+    /// Files dropped onto the page.
+    member _.SendDropped(paths: string list) = if transfers.IsSome then sendPaths paths else Task.CompletedTask
+
+    member _.DropHint
+        with get () = dropHint
+        and set v = this.SetProperty(&dropHint, v) |> ignore
+
+    // ---- the other device's shared folders
+    member _.Roots = roots
+    member _.Entries = entries
+
+    member _.SelectedRoot
+        with get (): objnull = (match selectedRoot with Some r -> box r | None -> null)
+        and set (v: objnull) =
+            let next =
+                match v with
+                | :? SharedRoot as r -> Some r
+                | _ -> None
+            if next <> selectedRoot then
+                selectedRoot <- next
+                this.Notify(nameof this.SelectedRoot)
+                this.Notify(nameof this.CanUpload)
+                this.Notify(nameof this.HasRoot)
+                if next.IsSome then loadDirectory "" |> ignore
+
+    member _.RemotePath
+        with get () = remotePath
+        and set v =
+            this.SetProperty(&remotePath, v) |> ignore
+            this.Notify(nameof this.RemotePathText)
+
+    member _.RemotePathText =
+        match selectedRoot with
+        | Some r -> if remotePath = "" then r.Name else $"{r.Name}/{remotePath}"
+        | None -> ""
+
+    member _.RemoteMessage
+        with get () = remoteMessage
+        and set v = this.SetProperty(&remoteMessage, v) |> ignore
+
+    member _.RemoteBusy
+        with get () = remoteBusy
+        and set v = this.SetProperty(&remoteBusy, v) |> ignore
+
+    member _.CanUpload = selectedRoot |> Option.exists (fun r -> r.Writable)
+    member _.HasRoot = selectedRoot.IsSome
+    member _.LoadRootsCommand = loadRootsCommand
+    member _.UpCommand = upCommand
+    member _.DownloadFolderCommand = downloadFolderCommand
+    member _.UploadCommand = uploadCommand
+
+    member internal _.OpenRemote(path: string) = loadDirectory path |> ignore
+
+    member internal _.DownloadRemote(path: string) =
+        match selectedRoot with
+        | Some root ->
+            attempt (fun () ->
+                task {
+                    let! _ = (files ()).DownloadAsync(deviceId, root.Id, [ path ])
+                    report $"Скачивание в {runtime.ReceiveDirectory} — см. «Передачи»"
+                })
+            |> ignore
+        | None -> ()
+
+    /// Called every second and on events while the page is shown.
+    member _.Refresh() =
+        refreshChat ()
+        chat |> Option.iter (fun c -> c.MarkRead deviceId)
+        this.Notify(nameof this.StatusText)
+        this.Notify(nameof this.IsOnline)
+        this.Notify(nameof this.Name)
+        this.Notify(nameof this.AllowMessages)
+        this.Notify(nameof this.AllowClipboard)
+        this.Notify(nameof this.AllowReceiveFiles)
+        this.Notify(nameof this.AllowBrowse)
+        this.Notify(nameof this.AllowWrite)
+        this.Notify(nameof this.AllowRelay)
+        this.Notify(nameof this.ShareViaRelay)

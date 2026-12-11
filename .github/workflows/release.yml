@@ -1,0 +1,94 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify release tag
+        id: tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$GITHUB_REF_NAME" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "Expected a release tag in vMAJOR.MINOR.PATCH format" >&2
+            exit 1
+          fi
+          git merge-base --is-ancestor HEAD origin/main
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: verify
+    uses: ./.github/workflows/ci.yml
+
+  package:
+    needs: [verify, test]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2025
+            rid: win-x64
+            executable: Relaydo.exe
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          global-json-file: global.json
+      - name: Package
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.verify.outputs.version }}
+          RID: ${{ matrix.rid }}
+          EXECUTABLE: ${{ matrix.executable }}
+        run: |
+          ./scripts/Publish-Desktop.ps1 -RuntimeIdentifier $env:RID -Version $env:VERSION
+          $asset = "Relaydo-$env:VERSION-$env:RID"
+          New-Item -ItemType Directory -Path release | Out-Null
+          $binary = Join-Path "artifacts/desktop/$env:RID" $env:EXECUTABLE
+          $zip = "release/$asset.zip"
+          Compress-Archive -LiteralPath $binary, LICENSE -DestinationPath $zip
+          $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $asset.zip" | Set-Content -LiteralPath "$zip.sha256" -Encoding asciiNoBOM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.rid }}
+          path: release/*
+          if-no-files-found: error
+          retention-days: 14
+
+  draft:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --draft --title "Relaydo $GITHUB_REF_NAME" --generate-notes

@@ -1,0 +1,25 @@
+bin/
+obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.DotSettings.user
+TestResults/
+artifacts/
+Directory.Build.local.props
+.DS_Store
+
+# Local configuration, credentials and signing files
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.p8
+*.pem
+*.key
+*.dpapi
+*.keystore
+*.jks
+*.mobileprovision

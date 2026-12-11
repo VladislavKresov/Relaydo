@@ -1,0 +1,509 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             xmlns:vm="using:Relaydo.ViewModels"
+             xmlns:p="using:Relaydo.Protocol"
+             mc:Ignorable="d" d:DesignWidth="900" d:DesignHeight="700"
+             x:Class="Relaydo.Views.MainView"
+             x:DataType="vm:MainViewModel">
+    <Design.DataContext>
+        <vm:MainViewModel />
+    </Design.DataContext>
+
+    <UserControl.Styles>
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundBaseLowBrush}" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="14" />
+        </Style>
+        <Style Selector="TextBlock.section">
+            <Setter Property="FontSize" Value="17" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Margin" Value="0,8,0,0" />
+        </Style>
+        <Style Selector="TextBlock.muted">
+            <Setter Property="Opacity" Value="0.65" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="Border.badge">
+            <Setter Property="Background" Value="{DynamicResource SystemAccentColor}" />
+            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="Padding" Value="7,1" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.bubble">
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="Margin" Value="0,3" />
+            <Setter Property="MaxWidth" Value="460" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundBaseLowBrush}" />
+        </Style>
+        <Style Selector="Border.bubble.out">
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListAccentLowBrush}" />
+        </Style>
+    </UserControl.Styles>
+
+    <DockPanel>
+        <SelectableTextBlock DockPanel.Dock="Bottom" Text="{Binding StatusMessage}" TextWrapping="Wrap" FontWeight="SemiBold"
+                             Margin="16,6,16,10"
+                             IsVisible="{Binding StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+        <TabControl SelectedIndex="{Binding SelectedTab}" Padding="0">
+
+            <!-- 0: devices and pairing -->
+            <TabItem Header="Устройства">
+                <ScrollViewer>
+                    <StackPanel Margin="16" Spacing="12" MaxWidth="680">
+
+                        <!-- This device -->
+                        <Border Classes="card">
+                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto">
+                                <TextBlock Text="{Binding DeviceName}" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Grid.Column="1" Text="{Binding PlatformName}" Classes="muted" VerticalAlignment="Center" />
+                                <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="6">
+                                    <TextBlock Text="Код устройства" Classes="muted" />
+                                    <SelectableTextBlock Text="{Binding ShortId}" FontFamily="monospace" FontWeight="SemiBold" />
+                                </StackPanel>
+                                <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="{Binding NetworkText}" Classes="muted" />
+                            </Grid>
+                        </Border>
+
+                        <!-- Paired devices -->
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="Мои устройства" Classes="section" />
+                            <Button Grid.Column="1" Content="Переподключить" Command="{Binding ReconnectCommand}" />
+                        </Grid>
+                        <TextBlock Text="Пока нет спаренных устройств. Покажите код на одном устройстве и введите его на другом."
+                                   Classes="muted" IsVisible="{Binding !HasPaired}" />
+                        <ItemsControl ItemsSource="{Binding PairedDevices}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="8" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:PeerItemViewModel">
+                                    <Border Classes="card">
+                                        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <Ellipse Width="10" Height="10" VerticalAlignment="Center"
+                                                         Fill="{DynamicResource SystemAccentColor}" IsVisible="{Binding IsOnline}" />
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <TextBlock Grid.Column="1" Text="{Binding StatusText}" Classes="muted" />
+                                            <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="muted">
+                                                <Run Text="{Binding Platform}" /><Run Text=" · код " /><Run Text="{Binding ShortId}" FontFamily="monospace" />
+                                            </TextBlock>
+                                            <TextBlock Grid.Row="2" Text="{Binding Detail}" Classes="muted" />
+                                            <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                                <TextBlock Text="{Binding PingText}" VerticalAlignment="Center" Classes="muted" />
+                                                <Border Classes="badge" IsVisible="{Binding HasUnread}">
+                                                    <TextBlock Text="{Binding Unread}" Foreground="White" FontSize="12" />
+                                                </Border>
+                                                <Button Content="Открыть" Command="{Binding OpenCommand}" Classes="accent" />
+                                                <Button Content="Пинг" Command="{Binding PingCommand}" IsEnabled="{Binding IsOnline}" />
+                                                <Button Content="Удалить" Command="{Binding RemoveCommand}" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- Pairing -->
+                        <TextBlock Text="Добавить устройство" Classes="section" />
+
+                        <Border Classes="card">
+                            <StackPanel Spacing="10">
+                                <TextBlock Text="На этом устройстве" FontWeight="SemiBold" />
+                                <StackPanel IsVisible="{Binding !IsOfferOpen}" Spacing="6">
+                                    <TextBlock Classes="muted"
+                                               Text="Покажите код и введите его на другом устройстве, или отсканируйте QR телефоном." />
+                                    <Button Content="Показать код" Command="{Binding ShowCodeCommand}" />
+                                </StackPanel>
+                                <StackPanel IsVisible="{Binding IsOfferOpen}" Spacing="8">
+                                    <TextBlock Text="{Binding OfferCode}" FontSize="40" FontWeight="Bold" FontFamily="monospace"
+                                               HorizontalAlignment="Center" />
+                                    <Border Background="White" Padding="8" CornerRadius="6" HorizontalAlignment="Center">
+                                        <Image Source="{Binding OfferQr}" Width="220" Height="220" />
+                                    </Border>
+                                    <TextBlock HorizontalAlignment="Center" Classes="muted">
+                                        <Run Text="Действует ещё " /><Run Text="{Binding OfferRemaining}" />
+                                        <Run Text=" · после спаривания сверьте код устройства " /><Run Text="{Binding ShortId}" FontFamily="monospace" />
+                                    </TextBlock>
+                                    <SelectableTextBlock Text="{Binding OfferLink}" FontSize="11" TextWrapping="Wrap" Opacity="0.6" />
+                                    <Button Content="Отмена" Command="{Binding CancelOfferCommand}" HorizontalAlignment="Center" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Classes="card">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Ввести код другого устройства" FontWeight="SemiBold" />
+                                <TextBox PlaceholderText="Адрес: 192.168.1.20 или 26.12.34.56:47800" Text="{Binding PairAddress}" />
+                                <TextBox PlaceholderText="Код из 6 цифр" Text="{Binding PairCode}" MaxLength="7" />
+                                <Button Content="Спарить" Command="{Binding PairByCodeCommand}" IsEnabled="{Binding !Busy}" />
+
+                                <TextBlock Text="Устройства рядом" FontWeight="SemiBold" Margin="0,8,0,0" IsVisible="{Binding HasNearby}" />
+                                <ItemsControl ItemsSource="{Binding NearbyDevices}">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="vm:NearbyItemViewModel">
+                                            <Grid ColumnDefinitions="*,Auto" Margin="0,4">
+                                                <StackPanel>
+                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                                    <TextBlock Classes="muted">
+                                                        <Run Text="{Binding Platform}" /><Run Text=" · " /><Run Text="{Binding EndPointText}" />
+                                                        <Run Text=" · " /><Run Text="{Binding Hint}" />
+                                                    </TextBlock>
+                                                </StackPanel>
+                                                <Button Grid.Column="1" Content="Выбрать" Command="{Binding ChooseCommand}" VerticalAlignment="Center" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Classes="card">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="Вставить ссылку спаривания" FontWeight="SemiBold" />
+                                <TextBlock Classes="muted" TextWrapping="Wrap" Text="Скопируйте ссылку с другого устройства. Если прямое подключение недоступно, Relaydo попробует промежуточное устройство." />
+                                <TextBox PlaceholderText="relaydo://pair?…" Text="{Binding PairLink}" />
+                                <Button Content="Спарить по ссылке" Command="{Binding PairByLinkCommand}" IsEnabled="{Binding !Busy}" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Diagnostics -->
+                        <Expander Header="Диагностика" HorizontalAlignment="Stretch">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="6" ColumnSpacing="12">
+                                    <TextBlock Text="Device ID" Classes="muted" />
+                                    <SelectableTextBlock Grid.Column="1" Text="{Binding DeviceId}" FontFamily="monospace" TextWrapping="Wrap" />
+                                    <TextBlock Grid.Row="1" Text="Ключи" Classes="muted" />
+                                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding KeyStoreName}" TextWrapping="Wrap" />
+                                    <TextBlock Grid.Row="2" Text="Данные" Classes="muted" />
+                                    <SelectableTextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DataDirectory}" TextWrapping="Wrap" />
+                                    <TextBlock Grid.Row="3" Text="Версии" Classes="muted" />
+                                    <TextBlock Grid.Row="3" Grid.Column="1" TextWrapping="Wrap">
+                                        <Run Text="Relaydo " /><Run Text="{Binding AppVersion}" />
+                                        <Run Text=" · NetSync " /><Run Text="{Binding NetSyncVersion}" />
+                                    </TextBlock>
+                                </Grid>
+                                <Button Content="Самопроверка NetSync" Command="{Binding RunSelfTestCommand}" />
+                                <SelectableTextBlock Text="{Binding SelfTestStatus}" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Expander>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <!-- 1: one device -->
+            <TabItem Header="{Binding DeviceTabHeader}" IsVisible="{Binding HasSelectedDevice}">
+                <Border DataContext="{Binding SelectedDevice}">
+                    <Grid x:Name="DevicePage" x:DataType="vm:DeviceViewModel" ColumnDefinitions="*,360" Margin="16,8,16,8"
+                          ColumnSpacing="16" Background="Transparent">
+
+                        <!-- Chat -->
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="0,0,0,8">
+                                <TextBlock Text="{Binding Name}" FontSize="20" FontWeight="SemiBold" />
+                                <TextBlock Classes="muted">
+                                    <Run Text="{Binding Platform}" /><Run Text=" · код " /><Run Text="{Binding ShortId}" FontFamily="monospace" />
+                                    <Run Text=" · " /><Run Text="{Binding StatusText}" />
+                                </TextBlock>
+                            </StackPanel>
+                            <Grid DockPanel.Dock="Bottom" IsVisible="{Binding HasChat}" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,8,0,0">
+                                <TextBox x:Name="DraftBox" Text="{Binding Draft}" PlaceholderText="Сообщение… (Enter — отправить)"
+                                         AcceptsReturn="False" TextWrapping="Wrap" MaxHeight="120" />
+                                <Button Grid.Column="1" Content="Отправить" Command="{Binding SendCommand}" Classes="accent"
+                                        IsDefault="False" VerticalAlignment="Bottom" />
+                            </Grid>
+                            <Border Classes="card" Padding="8" IsVisible="{Binding HasChat}">
+                                <ScrollViewer x:Name="ChatScroll">
+                                    <ItemsControl ItemsSource="{Binding Messages}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="vm:ChatItemViewModel">
+                                                <Border Classes="bubble" Classes.out="{Binding IsOutgoing}">
+                                                    <StackPanel Spacing="2">
+                                                        <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+                                                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                                                            <TextBlock Text="{Binding TimeText}" FontSize="11" Opacity="0.6" />
+                                                            <TextBlock Text="{Binding StateText}" FontSize="11" Opacity="0.6" TextWrapping="Wrap" />
+                                                            <Button Content="Повторить" FontSize="11" Padding="6,0"
+                                                                    Command="{Binding RetryCommand}" IsVisible="{Binding CanRetry}" />
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </Border>
+                        </DockPanel>
+
+                        <!-- Files, shared folders of the device, permissions -->
+                        <ScrollViewer Grid.Column="1">
+                            <StackPanel Spacing="12">
+                                <Border Classes="card" IsVisible="{Binding HasFiles}">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Text="Отправить" FontWeight="SemiBold" />
+                                        <TextBlock Classes="muted" Text="Или перетащите файлы и папки в это окно. Если устройство не в сети, они уйдут при подключении; оборванная передача докачается." />
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button Content="Файлы…" Command="{Binding SendFilesCommand}" />
+                                            <Button Content="Папку…" Command="{Binding SendFolderCommand}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Classes="card" IsVisible="{Binding HasSharedFolders}">
+                                    <StackPanel Spacing="8">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Text="Папки устройства" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                            <Button Grid.Column="1" Content="Обновить" Command="{Binding LoadRootsCommand}" />
+                                        </Grid>
+                                        <ComboBox ItemsSource="{Binding Roots}" SelectedItem="{Binding SelectedRoot}"
+                                                  HorizontalAlignment="Stretch" PlaceholderText="Нажмите «Обновить»">
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate x:DataType="p:SharedRoot">
+                                                    <TextBlock Text="{Binding Name}" />
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                            <Button Content="↑" Command="{Binding UpCommand}" Padding="10,2" />
+                                            <TextBlock Grid.Column="1" Text="{Binding RemotePathText}" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis" />
+                                        </Grid>
+                                        <ProgressBar IsIndeterminate="True" IsVisible="{Binding RemoteBusy}" />
+                                        <TextBlock Text="{Binding RemoteMessage}" Classes="muted"
+                                                   IsVisible="{Binding RemoteMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                        <ItemsControl ItemsSource="{Binding Entries}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:RemoteEntryViewModel">
+                                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Margin="0,2">
+                                                        <TextBlock Text="{Binding Icon}" VerticalAlignment="Center" />
+                                                        <StackPanel Grid.Column="1">
+                                                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock FontSize="11" Opacity="0.6">
+                                                                <Run Text="{Binding SizeText}" /><Run Text=" " /><Run Text="{Binding ModifiedText}" />
+                                                            </TextBlock>
+                                                        </StackPanel>
+                                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
+                                                            <Button Content="Открыть" Command="{Binding OpenCommand}" IsVisible="{Binding IsDirectory}" Padding="6,2" />
+                                                            <Button Content="Скачать" Command="{Binding DownloadCommand}" Padding="6,2" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button Content="Скачать эту папку" Command="{Binding DownloadFolderCommand}" IsVisible="{Binding HasRoot}" />
+                                            <Button Content="Загрузить сюда…" Command="{Binding UploadCommand}" IsVisible="{Binding CanUpload}" />
+                                        </StackPanel>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Classes="card">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Text="Что этому устройству можно здесь" FontWeight="SemiBold" />
+                                        <CheckBox Content="Присылать сообщения" IsVisible="{Binding HasChat}" IsChecked="{Binding AllowMessages}" />
+                                        <CheckBox Content="Присылать текст в мой буфер обмена" IsVisible="{Binding HasClipboard}" IsChecked="{Binding AllowClipboard}" />
+                                        <CheckBox Content="Присылать файлы" IsVisible="{Binding HasFiles}" IsChecked="{Binding AllowReceiveFiles}" />
+                                        <CheckBox Content="Просматривать и скачивать мои общие папки" IsVisible="{Binding HasSharedFolders}" IsChecked="{Binding AllowBrowse}" />
+                                        <CheckBox Content="Загружать в мои общие папки (если папка разрешает запись)" IsVisible="{Binding HasSharedFolders}" IsChecked="{Binding AllowWrite}" />
+                                        <CheckBox Content="Подключаться к другим устройствам через это устройство" IsVisible="{Binding HasRelay}" IsChecked="{Binding AllowRelay}" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Classes="card" IsVisible="{Binding HasRelay}">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Text="Публикация через это устройство" FontWeight="SemiBold" />
+                                        <CheckBox Content="Показывать это устройство соседям" IsChecked="{Binding ShareViaRelay}" />
+                                        <TextBlock Text="Его увидят устройства, которым вы разрешили подключаться через этот компьютер." Classes="muted" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Button Content="Отправить текст из буфера обмена" Command="{Binding SendClipboardCommand}"
+                                        IsVisible="{Binding HasClipboard}" IsEnabled="{Binding IsOnline}" />
+                                <Button Content="Очистить переписку" Command="{Binding ClearChatCommand}" IsVisible="{Binding HasChat}" HorizontalAlignment="Right" />
+                            </StackPanel>
+                        </ScrollViewer>
+
+                        <!-- Shown while files are dragged over the page -->
+                        <Border Grid.ColumnSpan="2" IsVisible="{Binding DropHint}" Background="#80000000" CornerRadius="8">
+                            <TextBlock Text="Отпустите, чтобы отправить" Foreground="White" FontSize="22"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                    </Grid>
+                </Border>
+            </TabItem>
+
+            <!-- 2: transfers -->
+            <TabItem Header="{Binding TransfersHeader}" IsVisible="{Binding HasTransfers}">
+                <Border DataContext="{Binding Transfers}">
+                    <DockPanel x:DataType="vm:TransfersViewModel" Margin="16,8,16,8">
+                        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,0,0,8">
+                            <TextBlock Classes="muted" VerticalAlignment="Center">
+                                <Run Text="Полученное сохраняется в " /><Run Text="{Binding ReceiveDirectory}" />
+                            </TextBlock>
+                            <Button Grid.Column="1" Content="Открыть папку" Command="{Binding OpenInboxCommand}" />
+                            <Button Grid.Column="2" Content="Убрать завершённые" Command="{Binding ClearCommand}" />
+                        </Grid>
+                        <TextBlock DockPanel.Dock="Top" Classes="muted" IsVisible="{Binding IsEmpty}"
+                                   Text="Передач пока нет. Откройте устройство и отправьте файлы или скачайте что-нибудь из его папок." />
+                        <ScrollViewer>
+                            <ItemsControl ItemsSource="{Binding Items}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Spacing="8" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:TransferItemViewModel">
+                                        <Border Classes="card">
+                                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="4">
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Grid.Column="1" Text="{Binding StateText}" Classes="muted" TextWrapping="Wrap" MaxWidth="320" />
+                                                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Subtitle}" Classes="muted" />
+                                                <ProgressBar Grid.Row="2" Grid.ColumnSpan="2" Value="{Binding Progress}" Maximum="100" />
+                                                <TextBlock Grid.Row="3" Text="{Binding ProgressText}" Classes="muted" />
+                                                <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                                    <Button Content="Показать" Command="{Binding OpenCommand}" IsVisible="{Binding CanOpen}" />
+                                                    <Button Content="Отменить" Command="{Binding CancelCommand}" IsVisible="{Binding CanCancel}" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </DockPanel>
+                </Border>
+            </TabItem>
+
+            <!-- 3: what this device shares -->
+            <TabItem Header="Общие папки" IsVisible="{Binding HasSharedFolders}">
+                <Border DataContext="{Binding SharedFolders}">
+                    <ScrollViewer x:DataType="vm:SharedFoldersViewModel">
+                        <StackPanel Margin="16,8,16,8" Spacing="12" MaxWidth="760" HorizontalAlignment="Left">
+                            <Border Classes="card">
+                                <StackPanel Spacing="8">
+                                    <TextBlock Text="Куда сохранять полученные файлы" FontWeight="SemiBold" />
+                                    <SelectableTextBlock Text="{Binding ReceiveDirectory}" TextWrapping="Wrap" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button Content="Изменить…" Command="{Binding ChangeReceiveCommand}" />
+                                        <Button Content="По умолчанию" Command="{Binding ResetReceiveCommand}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="Мои общие папки" Classes="section" />
+                                <Button Grid.Column="1" Content="Добавить папку…" Command="{Binding AddCommand}" Classes="accent" />
+                            </Grid>
+                            <TextBlock Classes="muted"
+                                       Text="Устройства с правом «Просматривать мои общие папки» видят эти папки и могут скачивать из них. Загружать можно только в папки с отметкой «Запись» и только устройствам с правом на загрузку." />
+                            <TextBlock Classes="muted" IsVisible="{Binding IsEmpty}" Text="Пока ничего не раздаётся." />
+                            <ItemsControl ItemsSource="{Binding Items}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Spacing="8" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:SharedFolderItemViewModel">
+                                        <Border Classes="card">
+                                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                                <StackPanel Grid.Column="1" Grid.RowSpan="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                    <CheckBox Content="Запись" IsChecked="{Binding Writable}" />
+                                                    <Button Content="Открыть" Command="{Binding OpenCommand}" />
+                                                    <Button Content="Убрать" Command="{Binding RemoveCommand}" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Row="1" Text="{Binding Path}" Classes="muted" TextTrimming="CharacterEllipsis" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+            </TabItem>
+            <TabItem Header="Плагины">
+                <ScrollViewer>
+                    <StackPanel Margin="16,8" Spacing="8">
+                        <TextBlock Classes="muted" Text="Изменения вступят в силу после перезапуска Relaydo." TextWrapping="Wrap" />
+                        <ItemsControl ItemsSource="{Binding PluginItems}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:PluginItemViewModel">
+                                    <Border Classes="card" Margin="0,0,0,8">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                            <StackPanel Spacing="4">
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                                <TextBlock Text="{Binding Description}" TextWrapping="Wrap" />
+                                                <TextBlock Text="{Binding Status}" Classes="muted" TextWrapping="Wrap" />
+                                            </StackPanel>
+                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                                          IsEnabled="{Binding CanChange}" OnContent="Вкл." OffContent="Выкл."
+                                                          AutomationProperties.Name="{Binding Name}" VerticalAlignment="Center" />
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem Header="{Binding RelayTabHeader}" IsVisible="{Binding HasRelay}">
+                <ScrollViewer>
+                    <StackPanel Margin="16,8" Spacing="12" MaxWidth="680">
+                        <StackPanel Spacing="6" IsVisible="{Binding HasRelayRequests}">
+                            <TextBlock Text="Входящие запросы" Classes="section" />
+                            <ItemsControl ItemsSource="{Binding RelayRequests}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:RelayPairingRequestViewModel">
+                                        <Border Classes="card" Margin="0,0,0,6">
+                                            <StackPanel Spacing="6">
+                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                <TextBlock Text="{Binding Detail}" Classes="muted" TextWrapping="Wrap" />
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <Button Content="Принять" Command="{Binding AcceptCommand}" Classes="accent" />
+                                                    <Button Content="Отклонить" Command="{Binding DeclineCommand}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <TextBlock Text="Доступные устройства" Classes="section" VerticalAlignment="Center" />
+                            <Button Grid.Column="1" Content="Обновить" Command="{Binding RefreshRelayCommand}" />
+                        </Grid>
+                        <TextBlock Text="{Binding RelayStatus}" TextWrapping="Wrap"
+                                   IsVisible="{Binding RelayStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                        <TextBlock Text="Пока нет доступных устройств. На промежуточном компьютере нужно разрешить вам ретрансляцию и опубликовать нужное устройство."
+                                   Classes="muted" TextWrapping="Wrap" IsVisible="{Binding !HasRelayedDevices}" />
+                        <ItemsControl ItemsSource="{Binding RelayedDevices}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:RelayedDeviceViewModel">
+                                    <Border Classes="card" Margin="0,0,0,6">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding Detail}" Classes="muted" TextWrapping="Wrap" />
+                                            <Button Content="Запросить спаривание" Command="{Binding RequestCommand}" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</UserControl>

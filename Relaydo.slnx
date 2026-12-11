@@ -1,0 +1,26 @@
+<Solution>
+  <Folder Name="/build/">
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
+    <File Path=".github/workflows/ci.yml" />
+  </Folder>
+  <Folder Name="/docs/">
+    <File Path="docs/PLAN.md" />
+    <File Path="docs/BUILD.md" />
+    <File Path="docs/PROTOCOL.md" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/Relaydo.Platform/Relaydo.Platform.fsproj" />
+    <Project Path="src/Relaydo.Protocol/Relaydo.Protocol.fsproj" />
+    <Project Path="src/Relaydo.Core/Relaydo.Core.fsproj" />
+    <Project Path="src/Relaydo.Platform.Desktop/Relaydo.Platform.Desktop.csproj" />
+    <Project Path="src/Relaydo.UI/Relaydo.UI.fsproj" />
+    <Project Path="src/Relaydo.Desktop/Relaydo.Desktop.fsproj" />
+    <Project Path="src/Relaydo.Android/Relaydo.Android.csproj" />
+    <Project Path="src/Relaydo.iOS/Relaydo.iOS.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Relaydo.Core.Tests/Relaydo.Core.Tests.fsproj" />
+  </Folder>
+</Solution>

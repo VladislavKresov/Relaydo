@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Node, sessions, pairing, permissions, RPC, automations. No UI. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsTrimmable>true</IsTrimmable>
+    <!-- FS3265: JsonValue.TryGetValue<int> cannot carry nullness info; harmless. -->
+    <NoWarn>$(NoWarn);FS3265</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Json.fs" />
+    <Compile Include="SafePath.fs" />
+    <Compile Include="Logging.fs" />
+    <Compile Include="Settings.fs" />
+    <Compile Include="FileKeyStore.fs" />
+    <Compile Include="DeviceIdentity.fs" />
+    <Compile Include="NetSyncDiagnostics.fs" />
+    <Compile Include="PeerStore.fs" />
+    <Compile Include="NetworkAddresses.fs" />
+    <Compile Include="Session.fs" />
+    <Compile Include="Node.fs" />
+    <Compile Include="Chat.fs" />
+    <Compile Include="Clipboard.fs" />
+    <Compile Include="SharedFolders.fs" />
+    <Compile Include="FileTransfers.fs" />
+    <Compile Include="Plugins.fs" />
+    <Compile Include="AppRuntime.fs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Relaydo.Platform\Relaydo.Platform.fsproj" />
+    <ProjectReference Include="..\Relaydo.Protocol\Relaydo.Protocol.fsproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Relaydo.Core.Tests" />
+  </ItemGroup>
+
+  <!-- NetSync: NuGet by default, local clone when NetSyncLocalPath is set (see Directory.Build.props). -->
+  <ItemGroup Condition="'$(NetSyncProject)' == ''">
+    <PackageReference Include="NetSync" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(NetSyncProject)' != ''">
+    <ProjectReference Include="$(NetSyncProject)" />
+  </ItemGroup>
+</Project>

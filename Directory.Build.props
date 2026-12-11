@@ -1,0 +1,33 @@
+<Project>
+  <!-- Optional machine-local overrides (gitignored), e.g. NetSyncLocalPath. -->
+  <Import Project="$(MSBuildThisFileDirectory)Directory.Build.local.props"
+          Condition="Exists('$(MSBuildThisFileDirectory)Directory.Build.local.props')" />
+
+  <PropertyGroup>
+    <Version>0.1.0</Version>
+    <Authors>Relaydo</Authors>
+    <Product>Relaydo</Product>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors Condition="'$(Configuration)' == 'Release'">true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <!-- F#: explicit FSharp.Core (version in Directory.Packages.props); the implicit one is dropped under CPM. -->
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.fsproj'">
+    <DisableImplicitFSharpCoreReference>true</DisableImplicitFSharpCoreReference>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.fsproj'">
+    <PackageReference Include="FSharp.Core" />
+  </ItemGroup>
+
+  <!--
+    NetSync source:
+      default                    -> NuGet package (version in Directory.Packages.props)
+      NetSyncLocalPath=<clone>   -> ProjectReference to <clone>/src/NetSync/NetSync.csproj
+    Set it in Directory.Build.local.props or with -p:NetSyncLocalPath=...
+  -->
+  <PropertyGroup>
+    <NetSyncProject Condition="'$(NetSyncLocalPath)' != ''">$([System.IO.Path]::GetFullPath('$(NetSyncLocalPath)/src/NetSync/NetSync.csproj'))</NetSyncProject>
+  </PropertyGroup>
+</Project>

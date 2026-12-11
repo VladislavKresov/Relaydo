@@ -1,0 +1,14 @@
+{
+  "solution": {
+    "path": "Relaydo.slnx",
+    "projects": [
+      "src\\Relaydo.Platform\\Relaydo.Platform.fsproj",
+      "src\\Relaydo.Protocol\\Relaydo.Protocol.fsproj",
+      "src\\Relaydo.Core\\Relaydo.Core.fsproj",
+      "src\\Relaydo.Platform.Desktop\\Relaydo.Platform.Desktop.csproj",
+      "src\\Relaydo.UI\\Relaydo.UI.fsproj",
+      "src\\Relaydo.Desktop\\Relaydo.Desktop.fsproj",
+      "tests\\Relaydo.Core.Tests\\Relaydo.Core.Tests.fsproj"
+    ]
+  }
+}

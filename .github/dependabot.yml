@@ -1,0 +1,16 @@
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: "/"
+    schedule:
+      interval: daily
+    groups:
+      avalonia:
+        patterns: ["Avalonia*"]
+      netsync:
+        patterns: ["NetSync"]
+    # NetSync is on a pre-release version, so Dependabot also proposes its newer pre-releases.
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
