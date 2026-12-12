@@ -13,6 +13,7 @@
   <ItemGroup>
     <Compile Include="ViewModels\ViewModelBase.fs" />
     <Compile Include="ViewModels\Format.fs" />
+    <Compile Include="ViewModels\ClipboardImages.fs" />
     <Compile Include="ViewModels\UiServices.fs" />
     <Compile Include="ViewModels\DeviceItems.fs" />
     <Compile Include="ViewModels\DeviceViewModel.fs" />

@@ -335,6 +335,9 @@
                                             <Button Content="Скопировать" Command="{Binding CopyClipboardCommand}" IsEnabled="{Binding HasClipboardSnapshot}" />
                                         </WrapPanel>
                                         <TextBlock Text="{Binding ClipboardSummary}" Classes="muted" TextWrapping="Wrap" />
+                                        <Image Source="{Binding ClipboardImage}" IsVisible="{Binding HasClipboardImage}"
+                                               MaxHeight="180" Stretch="Uniform" HorizontalAlignment="Left"
+                                               AutomationProperties.Name="Изображение из буфера обмена" />
                                         <ScrollViewer MaxHeight="120">
                                             <ItemsControl ItemsSource="{Binding ClipboardPaths}">
                                                 <ItemsControl.ItemTemplate>

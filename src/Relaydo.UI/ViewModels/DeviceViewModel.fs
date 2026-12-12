@@ -69,6 +69,7 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     let mutable snapshot: ClipboardPart list = []
     let mutable clipboardSummary = ""
     let mutable clipboardPreview = ""
+    let mutable clipboardImage: Avalonia.Media.Imaging.Bitmap | null = null
     let clipboardPaths = ObservableCollection<string>()
 
     let peer () = node.Peers.TryFind deviceId
@@ -210,6 +211,11 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
             })
 
     let setClipboard parts summary preview =
+        let nextImage =
+            parts |> List.tryFind (fun part -> part.Kind = ClipboardKind.Png)
+            |> Option.map (fun part -> ClipboardImages.loadPng part.Bytes) |> Option.toObj
+        let previous = clipboardImage
+        clipboardImage <- nextImage
         snapshot <- parts
         clipboardSummary <- summary
         clipboardPreview <- preview
@@ -222,6 +228,9 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
         this.Notify(nameof this.HasClipboardSnapshot)
         this.Notify(nameof this.ClipboardSummary)
         this.Notify(nameof this.ClipboardPreview)
+        this.Notify(nameof this.ClipboardImage)
+        this.Notify(nameof this.HasClipboardImage)
+        previous |> Option.ofObj |> Option.iter (fun bitmap -> bitmap.Dispose())
 
     let readClipboardCommand =
         AsyncRelayCommand(fun () ->
@@ -317,6 +326,8 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     member _.CopyClipboardCommand = copyClipboardCommand
     member _.ClipboardSummary = clipboardSummary
     member _.ClipboardPreview = clipboardPreview
+    member _.ClipboardImage = clipboardImage
+    member _.HasClipboardImage = not (isNull clipboardImage)
     member _.ClipboardPaths = clipboardPaths
     member _.HasClipboardSnapshot = not snapshot.IsEmpty
 

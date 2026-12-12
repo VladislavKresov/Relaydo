@@ -71,7 +71,18 @@ type MainView() as this =
                     services <- Some created
                     created
             vm.Ui <- current
-            vm.AttachClipboard(ClipboardAdapter(top, vm.ClipboardDirectory))
+            let systemClipboard () =
+                top.Clipboard |> Option.ofObj
+                |> Option.defaultWith (fun () -> invalidOp "Системный буфер обмена недоступен")
+            vm.AttachClipboard(ClipboardAdapter(
+                top, vm.ClipboardDirectory,
+                (fun () -> (systemClipboard ()).TryGetDataAsync()),
+                (fun data ->
+                    task {
+                        let target = systemClipboard ()
+                        do! target.SetDataAsync(data)
+                        if OperatingSystem.IsWindows() then do! target.FlushAsync()
+                    })))
         | _ -> ()
 
     let droppedPaths (e: DragEventArgs) =

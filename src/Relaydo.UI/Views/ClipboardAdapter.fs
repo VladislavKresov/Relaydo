@@ -12,26 +12,45 @@ open Avalonia.Platform.Storage
 open Avalonia.Threading
 open Relaydo.Core
 open Relaydo.Protocol
+open Relaydo.ViewModels
 
-type internal ClipboardAdapter(top: TopLevel, cache: string) =
+type internal ClipboardAdapter
+    (top: TopLevel, cache: string, readClipboard: unit -> Task<IAsyncDataTransfer | null>, writeClipboard: IAsyncDataTransfer -> Task) =
     let html = DataFormat.CreateBytesPlatformFormat("HTML Format")
     let richText = DataFormat.CreateBytesPlatformFormat("Rich Text Format")
 
-    let clipboard () =
-        top.Clipboard |> Option.ofObj
-        |> Option.defaultWith (fun () -> invalidOp "Системный буфер обмена недоступен")
-
-    let loadPng (bytes: byte[]) =
-        let png = ReadOnlySpan bytes
-        let header = [| 137uy; 80uy; 78uy; 71uy; 13uy; 10uy; 26uy; 10uy |]
-        if png.Length < 24 || not (png.Slice(0, 8).SequenceEqual(ReadOnlySpan header)) then
-            raise (InvalidDataException "Некорректное изображение в буфере")
-        let width = Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(png.Slice(16, 4))
-        let height = Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(png.Slice(20, 4))
-        if width = 0u || height = 0u || uint64 width * uint64 height > 16000000UL then
-            raise (InvalidDataException "Недопустимый размер изображения в буфере")
-        use stream = new MemoryStream(bytes, writable = false)
-        new Bitmap(stream)
+    let readImage (data: IAsyncDataTransfer) : Task<Bitmap option> =
+        task {
+            if not (OperatingSystem.IsWindows()) then
+                let! image = data.TryGetBitmapAsync()
+                return Option.ofObj image
+            else
+                let formats =
+                    [ "PNG", ClipboardImages.loadPng
+                      "image/png", ClipboardImages.loadPng
+                      "CF_DIBV5", ClipboardImages.loadDib
+                      "CF_DIB", ClipboardImages.loadDib ]
+                let mutable bitmap = None
+                let mutable lastError = None
+                for name, decode in formats do
+                    if bitmap.IsNone then
+                        let format = DataFormat.CreateBytesPlatformFormat name
+                        try
+                            let! input = data.TryGetValueAsync(format)
+                            bitmap <- input |> Option.ofObj |> Option.map decode
+                        with
+                        | :? ArgumentException | :? IOException | :? InvalidOperationException as ex -> lastError <- Some ex
+                match bitmap with
+                | Some image -> return Some image
+                | None ->
+                    let! image = data.TryGetBitmapAsync()
+                    match Option.ofObj image with
+                    | Some image -> return Some image
+                    | None ->
+                        match lastError with
+                        | Some error -> return raise error
+                        | None -> return None
+        }
 
     let readFiles (maximum: int) (paths: string list) =
         let parts = ResizeArray<ClipboardPart>()
@@ -98,7 +117,7 @@ type internal ClipboardAdapter(top: TopLevel, cache: string) =
 
     let readFormats () =
         task {
-            let! data = (clipboard ()).TryGetDataAsync()
+            let! data = readClipboard ()
             match data with
             | null -> return [], []
             | value ->
@@ -119,15 +138,15 @@ type internal ClipboardAdapter(top: TopLevel, cache: string) =
                 match rtf with
                 | NonNull bytes -> add ClipboardKind.RichText bytes
                 | _ -> ()
-                let! image = data.TryGetBitmapAsync()
+                let! image = readImage data
                 match image with
-                | NonNull image ->
+                | Some image ->
                     if int64 image.PixelSize.Width * int64 image.PixelSize.Height > 16000000L then
                         invalidOp "Изображение в буфере обмена превышает 16 мегапикселей"
                     use png = new MemoryStream()
                     image.Save(png, PngBitmapEncoderOptions.Default)
                     add ClipboardKind.Png (png.ToArray())
-                | _ -> ()
+                | None -> ()
                 let! files = data.TryGetFilesAsync()
                 let paths =
                     match files with
@@ -164,8 +183,11 @@ type internal ClipboardAdapter(top: TopLevel, cache: string) =
                             | ClipboardKind.Text -> content.SetText(ClipboardSnapshot.Utf8.GetString part.Bytes)
                             | ClipboardKind.Html -> content.Set(html, part.Bytes)
                             | ClipboardKind.RichText -> content.Set(richText, part.Bytes)
-                            | ClipboardKind.Png -> content.SetBitmap(loadPng part.Bytes)
+                            | ClipboardKind.Png -> content.SetBitmap(ClipboardImages.loadPng part.Bytes)
                             | _ -> ()
+                        if OperatingSystem.IsWindows() && not files.IsEmpty then
+                            let copyEffect = DataFormat.CreateBytesPlatformFormat("Preferred DropEffect")
+                            content.Set(copyEffect, [| 1uy; 0uy; 0uy; 0uy |])
                         if content.Formats.Count > 0 then data.Add content
                         for path, isFolder in files do
                             let! item =
@@ -180,6 +202,6 @@ type internal ClipboardAdapter(top: TopLevel, cache: string) =
                             match item with
                             | null -> raise (IOException "Не удалось подготовить локальный файл для буфера")
                             | item -> data.Add(DataTransferItem.CreateFile item)
-                        do! (clipboard ()).SetDataAsync(data)
+                        do! writeClipboard data
                     }))
             }
