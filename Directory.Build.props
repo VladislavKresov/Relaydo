@@ -4,7 +4,7 @@
           Condition="Exists('$(MSBuildThisFileDirectory)Directory.Build.local.props')" />
 
   <PropertyGroup>
-    <Version>0.2.0</Version>
+    <Version>0.2.1</Version>
     <Authors>Relaydo</Authors>
     <Product>Relaydo</Product>
     <LangVersion>latest</LangVersion>
