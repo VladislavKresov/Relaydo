@@ -18,7 +18,7 @@ module UpdateControls =
         bar.Children.Add(check)
         bar.Children.Add(download)
         bar.Children.Add(status)
-        window.SetDesktopTools(bar)
+        window.AddDesktopTools(bar)
 
         let mutable available: WindowsUpdate option = None
         let mutable installInProgress = false

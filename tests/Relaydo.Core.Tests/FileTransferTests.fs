@@ -302,11 +302,11 @@ let ``shared folders: permissions, browsing, download and upload`` () =
         writeRandom (Path.Combine(share, "docs", "report.pdf")) 50_000 |> ignore
         writeRandom (Path.Combine(share, "docs", "old", "v1.pdf")) 1234 |> ignore
         writeRandom (Path.Combine(share, "top.txt")) 10 |> ignore
-        let folder = b.Folders.Add(share, "Общая")
+        let folder = b.Folders.Add(share, "Общая", access = FolderAccess.DevicePermissions)
 
         // Default permissions: no browsing.
-        let! denied = Assert.ThrowsAsync<RpcException>(fun () -> a.Transfers.GetRootsAsync b.Id :> Task)
-        Assert.Equal(RpcStatus.Forbidden, denied.Status)
+        let! denied = a.Transfers.GetRootsAsync b.Id
+        Assert.Empty denied
 
         b.Node.SetPermissions(a.Id, Permission.defaults ||| Permission.BrowseFiles)
         let! roots = a.Transfers.GetRootsAsync b.Id
@@ -352,6 +352,52 @@ let ``shared folders: permissions, browsing, download and upload`` () =
         match Files.decodeReply (ReadOnlyMemory reply) with
         | Ok r -> Assert.False r.Accepted
         | Error e -> failwith e
+    }
+
+[<Fact>]
+let ``folder audiences are enforced for listing files and subfolders`` () =
+    task {
+        use dirA = new TestDirectory()
+        use dirB = new TestDirectory()
+        use dirC = new TestDirectory()
+        use! a = startedApp (new TestApp(dirA.Path, "A"))
+        use! b = startedApp (new TestApp(dirB.Path, "B"))
+        use! c = startedApp (new TestApp(dirC.Path, "C"))
+        let! _ = pairApps b a
+        let! _ = pairApps b c
+        let allPath = Path.Combine(dirB.Path, "for-all")
+        let privatePath = Path.Combine(dirB.Path, "selected")
+        writeRandom (Path.Combine(allPath, "common.txt")) 10 |> ignore
+        writeRandom (Path.Combine(privatePath, "sub", "only-for-a.txt")) 20 |> ignore
+        let shared = b.Folders.Add(allPath, access = FolderAccess.AllPaired)
+        let selected = b.Folders.Add(privatePath)
+        b.Folders.SetAccess(selected.Id, FolderAccess.SelectedDevices(Set.singleton a.Id))
+        let reopened = SharedFolderStore(Path.Combine(dirB.Path, "shared-folders.json"))
+        Assert.Equal(FolderAccess.SelectedDevices(Set.singleton a.Id), (reopened.TryFind selected.Id).Value.Access)
+        let! rootsA = a.Transfers.GetRootsAsync b.Id
+        let! rootsC = c.Transfers.GetRootsAsync b.Id
+        Assert.Equal<string list>([ shared.Id; selected.Id ], rootsA |> List.map (fun folder -> folder.Id))
+        Assert.Equal(shared.Id, (Assert.Single rootsC).Id)
+        let! contents = a.Transfers.ListAsync(b.Id, selected.Id, "")
+        Assert.True((Assert.Single contents.Entries).IsDirectory)
+        let! sub = a.Transfers.ListAsync(b.Id, selected.Id, "sub")
+        Assert.Equal("only-for-a.txt", (Assert.Single sub.Entries).Name)
+        let! _ = Assert.ThrowsAsync<RpcException>(fun () -> c.Transfers.ListAsync(b.Id, selected.Id, "sub") :> Task)
+        let! _ = Assert.ThrowsAsync<RpcException>(fun () ->
+            c.Transfers.DownloadAsync(b.Id, selected.Id, [ "sub/only-for-a.txt" ]) :> Task)
+        b.Folders.SetWritable(selected.Id, true)
+        b.Node.SetPermissions(c.Id, Permission.defaults ||| Permission.BrowseFiles ||| Permission.WriteFiles)
+        let offer =
+            { TransferId = Guid.NewGuid()
+              Target = Shared(selected.Id, "sub")
+              Entries = [ { Path = "new.txt"; Size = 0L } ] }
+        let! reply = c.Node.CallAsync(b.Id, FileMethods.Offer, Files.encodeOffer offer)
+        match Files.decodeReply (ReadOnlyMemory reply) with
+        | Ok result -> Assert.False result.Accepted
+        | Error error -> failwith error
+        b.Folders.SetAccess(selected.Id, FolderAccess.SelectedDevices Set.empty)
+        let! _ = Assert.ThrowsAsync<RpcException>(fun () -> a.Transfers.ListAsync(b.Id, selected.Id, "") :> Task)
+        ()
     }
 
 [<Fact>]

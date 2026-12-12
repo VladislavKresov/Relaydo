@@ -4,71 +4,72 @@ open System
 open System.Threading.Tasks
 open Xunit
 open Relaydo.Core
-open Relaydo.Platform
 open Relaydo.Protocol
 open Relaydo.Core.Tests.TestNodes
 
-type private MemoryClipboard(initial: string option) =
+type private MemoryClipboard(initial: ClipboardPart list) =
     let gate = obj ()
-    let mutable text = initial
+    let mutable parts = initial
 
-    member _.Text = lock gate (fun () -> text)
-    member _.Set(value) = lock gate (fun () -> text <- value)
+    member _.Parts = lock gate (fun () -> parts)
+    member _.Set(value) = lock gate (fun () -> parts <- value)
 
-    interface ITextClipboard with
-        member this.ReadTextAsync() = Task.FromResult this.Text
-        member this.WriteTextAsync(value) =
-            this.Set(Some value)
+    interface IClipboardAdapter with
+        member this.ReadAsync() = Task.FromResult this.Parts
+        member this.WriteAsync(value) =
+            this.Set value
             Task.CompletedTask
 
-let private enable (node: TestNode) (adapter: ITextClipboard) =
+let private textPart value =
+    { Kind = ClipboardKind.Text; Path = ""; Bytes = ClipboardSnapshot.Utf8.GetBytes(value: string) }
+
+let private enable (node: TestNode) (adapter: IClipboardAdapter) =
     let service = ClipboardService(node.Node)
-    service.AttachClipboard(Some adapter)
+    service.AttachClipboard(adapter)
     service
 
 [<Fact>]
-let ``clipboard push requires permission and preserves the original text`` () =
+let ``reading several clipboard formats requires a grant and leaves the local clipboard intact until copy`` () =
     task {
         use dirA = new TestDirectory()
         use dirB = new TestDirectory()
-        use a = new TestNode(dirA.Path, "A")
-        use b = new TestNode(dirB.Path, "B")
-        let sample = "  Привет 🌍\r\nвторая строка\n"
-        let source = MemoryClipboard(Some sample)
-        let destination = MemoryClipboard(Some "before")
-        let sender = enable a source
-        enable b destination |> ignore
+        use a = new TestNode(dirA.Path, "Reader")
+        use b = new TestNode(dirB.Path, "Source")
+        let sample =
+            [ textPart "  Привет 🌍\r\nвторая строка\n"
+              { Kind = ClipboardKind.Html; Path = ""; Bytes = ClipboardSnapshot.Utf8.GetBytes("<b>hi</b>") }
+              { Kind = ClipboardKind.Png; Path = ""; Bytes = Array.create (ClipboardSnapshot.ChunkBytes + 100) 21uy }
+              { Kind = ClipboardKind.Folder; Path = "sample"; Bytes = [||] }
+              { Kind = ClipboardKind.File; Path = "sample/file.txt"; Bytes = [| 1uy; 2uy |] } ]
+        let local = MemoryClipboard([ textPart "before" ])
+        let source = MemoryClipboard(sample)
+        let reader = enable a local
+        enable b source |> ignore
         do! a.StartAsync()
         do! b.StartAsync()
         let! _ = pairByCode b a
 
-        let! denied = Assert.ThrowsAsync<RpcException>(fun () -> sender.SendAsync b.Id)
-        Assert.Equal(RpcStatus.Forbidden, denied.Status)
-        Assert.Equal(Some "before", destination.Text)
-
         b.Node.SetPermissions(a.Id, Permission.defaults ||| Permission.Clipboard)
-        let! malformed = Assert.ThrowsAsync<RpcException>(fun () ->
-            a.Node.CallAsync(b.Id, ClipboardText.PushMethod, [| 1uy; 255uy |]) :> Task)
-        Assert.Equal(RpcStatus.Failed, malformed.Status)
-        Assert.Equal(Some "before", destination.Text)
+        let! denied = Assert.ThrowsAsync<RpcException>(fun () -> reader.ReadRemoteAsync b.Id :> Task)
+        Assert.Equal(RpcStatus.Forbidden, denied.Status)
+        b.Node.SetPermissions(a.Id, Permission.defaults ||| Permission.ReadClipboard)
+        let! snapshot = reader.ReadRemoteAsync b.Id
+        Assert.Equal<ClipboardPart list>(sample, snapshot)
+        Assert.Equal<ClipboardPart list>([ textPart "before" ], local.Parts)
 
-        source.Set(Some(String('я', ClipboardText.MaxUtf8Bytes / 2 + 1)))
-        let! _ = Assert.ThrowsAsync<ArgumentException>(fun () -> sender.SendAsync b.Id)
-        Assert.Equal(Some "before", destination.Text)
-
-        source.Set(Some sample)
-        do! sender.SendAsync b.Id
-        Assert.Equal(Some sample, destination.Text)
+        source.Set([ textPart "another snapshot" ])
+        do! reader.CopyLocalAsync snapshot
+        Assert.Equal<ClipboardPart list>(sample, local.Parts)
+        Assert.Equal<ClipboardPart list>([ textPart "another snapshot" ], source.Parts)
 
         b.Node.SetPermissions(a.Id, Permission.defaults)
-        source.Set(Some "after revoke")
-        let! revoked = Assert.ThrowsAsync<RpcException>(fun () -> sender.SendAsync b.Id)
+        let! revoked = Assert.ThrowsAsync<RpcException>(fun () -> reader.ReadRemoteAsync b.Id :> Task)
         Assert.Equal(RpcStatus.Forbidden, revoked.Status)
-        Assert.Equal(Some sample, destination.Text)
+        Assert.Equal<ClipboardPart list>(sample, local.Parts)
     }
 
 [<Fact>]
-let ``clipboard push through a relay uses permission on the final device`` () =
+let ``reading a clipboard through a relay uses permission on the final device`` () =
     task {
         use dirA = new TestDirectory()
         use dirB = new TestDirectory()
@@ -76,10 +77,10 @@ let ``clipboard push through a relay uses permission on the final device`` () =
         use a = new TestNode(dirA.Path, "A")
         use b = new TestNode(dirB.Path, "B")
         use c = new TestNode(dirC.Path, "C")
-        let source = MemoryClipboard(Some "Текст через B")
-        let destination = MemoryClipboard(None)
-        let sender = enable a source
-        enable c destination |> ignore
+        let source = MemoryClipboard([ textPart "Текст через B" ])
+        let local = MemoryClipboard([])
+        let reader = enable a local
+        enable c source |> ignore
         do! a.StartAsync()
         do! b.StartAsync()
         do! c.StartAsync()
@@ -96,12 +97,13 @@ let ``clipboard push through a relay uses permission on the final device`` () =
         let! _ = a.Node.PairWithLinkAsync(PairingLink.toUri { parsed with EndPoints = [ b.EndPoint ] })
         Assert.True((a.Node.TryGetSession c.Id).Value.IsRelayed)
 
-        c.Node.SetPermissions(b.Id, Permission.defaults ||| Permission.Clipboard)
-        let! denied = Assert.ThrowsAsync<RpcException>(fun () -> sender.SendAsync c.Id)
+        c.Node.SetPermissions(b.Id, Permission.defaults ||| Permission.ReadClipboard)
+        let! denied = Assert.ThrowsAsync<RpcException>(fun () -> reader.ReadRemoteAsync c.Id :> Task)
         Assert.Equal(RpcStatus.Forbidden, denied.Status)
-        Assert.Equal(None, destination.Text)
+        Assert.Empty(local.Parts)
 
-        c.Node.SetPermissions(a.Id, Permission.defaults ||| Permission.Clipboard)
-        do! sender.SendAsync c.Id
-        Assert.Equal(source.Text, destination.Text)
+        c.Node.SetPermissions(a.Id, Permission.defaults ||| Permission.ReadClipboard)
+        let! snapshot = reader.ReadRemoteAsync c.Id
+        do! reader.CopyLocalAsync snapshot
+        Assert.Equal<ClipboardPart list>(source.Parts, local.Parts)
     }

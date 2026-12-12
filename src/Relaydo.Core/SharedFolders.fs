@@ -6,13 +6,35 @@ open System.Security.Cryptography
 open System.Text.Json.Nodes
 open Relaydo.Protocol
 
-/// A local folder this device shares with paired devices that have the BrowseFiles permission.
+[<RequireQualifiedAccess>]
+type FolderAccess =
+    | DevicePermissions
+    | AllPaired
+    | SelectedDevices of Set<string>
+
+/// A local folder with its own audience of paired devices.
 type SharedFolder =
     { Id: string
       Name: string
       Path: string
+      Access: FolderAccess
       /// Devices with WriteFiles may upload into it.
       Writable: bool }
+
+module FolderAccess =
+    let private allowed (legacyPermission: Permission) (peer: PeerRecord) (folder: SharedFolder) =
+        not peer.RevokedByPeer
+        && match folder.Access with
+           | FolderAccess.DevicePermissions -> Permission.has legacyPermission peer.Permissions
+           | FolderAccess.AllPaired -> true
+           | FolderAccess.SelectedDevices devices -> devices.Contains peer.DeviceId
+
+    let canRead peer folder = allowed Permission.BrowseFiles peer folder
+
+    let canWrite (peer: PeerRecord) (folder: SharedFolder) =
+        folder.Writable
+        && Permission.has Permission.WriteFiles peer.Permissions
+        && allowed Permission.WriteFiles peer folder
 
 /// Shared folders in "shared-folders.json". Thread-safe.
 [<Sealed>]
@@ -31,7 +53,24 @@ type SharedFolderStore(path: string) =
                         { Id = id
                           Name = name
                           Path = p
-                          Writable = Json.bool o "writable" |> Option.defaultValue false }
+                          Writable = Json.bool o "writable" |> Option.defaultValue false
+                          Access =
+                            match Json.str o "access" with
+                            | Some "all" -> FolderAccess.AllPaired
+                            | None | Some "permissions" -> FolderAccess.DevicePermissions
+                            | _ ->
+                                match o["devices"] with
+                                | :? JsonArray as array ->
+                                    array
+                                    |> Seq.choose (fun value ->
+                                        match value with
+                                        | :? JsonValue as v ->
+                                            match v.TryGetValue<string>() with
+                                            | true, NonNull id -> Some id
+                                            | _ -> None
+                                        | _ -> None)
+                                    |> Set.ofSeq |> FolderAccess.SelectedDevices
+                                | _ -> FolderAccess.SelectedDevices Set.empty }
                 | _ -> None)
         | None -> []
 
@@ -49,14 +88,26 @@ type SharedFolderStore(path: string) =
                     o["name"] <- JsonValue.Create f.Name
                     o["path"] <- JsonValue.Create f.Path
                     o["writable"] <- JsonValue.Create f.Writable
+                    match f.Access with
+                    | FolderAccess.DevicePermissions -> o["access"] <- JsonValue.Create "permissions"
+                    | FolderAccess.AllPaired -> o["access"] <- JsonValue.Create "all"
+                    | FolderAccess.SelectedDevices devices ->
+                        o["access"] <- JsonValue.Create "selected"
+                        let array = JsonArray()
+                        for device in devices do array.Add(JsonValue.Create device)
+                        o["devices"] <- array
                     o)
             )
         Json.save path root
 
     let mutate f =
         lock gate (fun () ->
+            let previous = folders
             folders <- f folders
-            save ())
+            try save ()
+            with _ ->
+                folders <- previous
+                reraise ())
         changed.Trigger()
 
     [<CLIEvent>]
@@ -68,7 +119,7 @@ type SharedFolderStore(path: string) =
         lock gate (fun () -> folders |> List.tryFind (fun f -> f.Id = id))
 
     /// Shares a folder; the name shown to other devices defaults to the folder's own name.
-    member _.Add(folderPath: string, ?name: string, ?writable: bool) : SharedFolder =
+    member _.Add(folderPath: string, ?name: string, ?writable: bool, ?access: FolderAccess) : SharedFolder =
         let full = Path.GetFullPath folderPath
         if not (Directory.Exists full) then invalidArg (nameof folderPath) $"Папка не найдена: {full}"
         let shownName =
@@ -83,6 +134,7 @@ type SharedFolderStore(path: string) =
             { Id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes 6)
               Name = (if shownName.Length > 128 then shownName.Substring(0, 128) else shownName)
               Path = full
+              Access = defaultArg access (FolderAccess.SelectedDevices Set.empty)
               Writable = defaultArg writable false }
         mutate (fun all -> all @ [ folder ])
         folder
@@ -91,6 +143,9 @@ type SharedFolderStore(path: string) =
 
     member _.SetWritable(id: string, writable: bool) =
         mutate (List.map (fun f -> if f.Id = id then { f with Writable = writable } else f))
+
+    member _.SetAccess(id: string, access: FolderAccess) =
+        mutate (List.map (fun f -> if f.Id = id then { f with Access = access } else f))
 
 /// Reading shared folders on behalf of another device. Every path is checked with SafePath.
 module SharedFolderAccess =

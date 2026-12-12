@@ -146,22 +146,101 @@ type TransfersViewModel(runtime: AppRuntime, transfers: TransferService, ui: uni
     member _.ClearCommand = clearCommand
     member _.OpenInboxCommand = openInboxCommand
 
-/// A folder this device shares.
-type SharedFolderItemViewModel(folder: SharedFolder, store: SharedFolderStore, reveal: string -> unit) =
+type SharedFolderPeerViewModel(peer: PeerRecord, selected: string -> bool, setSelected: string -> bool -> unit) as this =
     inherit ViewModelBase()
+
+    member _.Name = $"{peer.Name} ({Format.shortId peer.DeviceId})"
+    member _.Selected
+        with get () = selected peer.DeviceId
+        and set value = setSelected peer.DeviceId value
+
+    member _.Refresh() = this.Notify(nameof this.Selected)
+
+/// A folder this device shares.
+type SharedFolderItemViewModel(folder: SharedFolder, store: SharedFolderStore, reveal: string -> unit, report: string -> unit) as this =
+    inherit ViewModelBase()
+
+    let mutable current = folder
+    let mutable lastSelected =
+        match folder.Access with
+        | FolderAccess.SelectedDevices ids -> ids
+        | _ -> Set.empty
+    let mutable peerKeys = []
+    let mutable audience: PeerRecord list = []
+    let devices = ObservableCollection<SharedFolderPeerViewModel>()
     let removeCommand = RelayCommand(fun () -> store.Remove folder.Id)
     let openCommand = RelayCommand(fun () -> reveal folder.Path)
 
-    member _.Name = folder.Name
-    member _.Path = folder.Path
-    member _.Exists = Directory.Exists folder.Path
+    let apply change =
+        try change ()
+        with ex -> report ex.Message
+        store.TryFind folder.Id |> Option.iter this.Update
+
+    member _.Name = current.Name
+    member _.Path = current.Path
+    member _.Exists = Directory.Exists current.Path
+    member _.Id = folder.Id
 
     member _.Writable
-        with get () = folder.Writable
-        and set v = if v <> folder.Writable then store.SetWritable(folder.Id, v)
+        with get () = current.Writable
+        and set v = if v <> current.Writable then apply (fun () -> store.SetWritable(folder.Id, v))
 
+    member _.AccessMode
+        with get () =
+            match current.Access with
+            | FolderAccess.SelectedDevices _ -> 0
+            | FolderAccess.AllPaired -> 1
+            | FolderAccess.DevicePermissions -> 2
+        and set value =
+            if value >= 0 && value <= 2 && value <> this.AccessMode then
+                let access =
+                    match value with
+                    | 0 -> FolderAccess.SelectedDevices lastSelected
+                    | 1 -> FolderAccess.AllPaired
+                    | _ -> FolderAccess.DevicePermissions
+                apply (fun () -> store.SetAccess(folder.Id, access))
+
+    member _.SelectDevices = this.AccessMode = 0
+    member _.AudienceText =
+        let visible = audience |> List.filter (fun peer -> FolderAccess.canRead peer current)
+        match current.Access, visible with
+        | _, [] -> "Доступ никому не открыт"
+        | FolderAccess.AllPaired, _ -> "Доступ всем сопряжённым устройствам"
+        | _, peers ->
+            let names = peers |> List.map (fun peer -> $"{peer.Name} ({Format.shortId peer.DeviceId})") |> String.concat ", "
+            $"Доступ открыт: {names}"
+    member _.Devices = devices
     member _.RemoveCommand = removeCommand
     member _.OpenCommand = openCommand
+
+    member _.Update(next: SharedFolder) =
+        if current <> next then
+            current <- next
+            match next.Access with
+            | FolderAccess.SelectedDevices ids -> lastSelected <- ids
+            | _ -> ()
+            this.Notify(nameof this.Writable)
+            this.Notify(nameof this.AccessMode)
+            this.Notify(nameof this.SelectDevices)
+            this.Notify(nameof this.AudienceText)
+            for device in devices do device.Refresh()
+
+    member _.UpdateDevices(peers: PeerRecord list) =
+        if audience <> peers then
+            let before = this.AudienceText
+            audience <- peers
+            if before <> this.AudienceText then this.Notify(nameof this.AudienceText)
+        let keys = peers |> List.map (fun p -> p.DeviceId, p.Name)
+        if peerKeys <> keys then
+            peerKeys <- keys
+            devices.Clear()
+            for peer in peers do
+                let selected id = lastSelected.Contains id
+                let setSelected id value =
+                    if this.SelectDevices && value <> selected id then
+                        let ids = if value then lastSelected.Add id else lastSelected.Remove id
+                        apply (fun () -> store.SetAccess(folder.Id, FolderAccess.SelectedDevices ids))
+                devices.Add(SharedFolderPeerViewModel(peer, selected, setSelected))
 
 /// Settings of files on this device: shared folders and the receive folder.
 type SharedFoldersViewModel(runtime: AppRuntime, store: SharedFolderStore, ui: unit -> IUiServices | null, report: string -> unit) as this =
@@ -175,9 +254,20 @@ type SharedFoldersViewModel(runtime: AppRuntime, store: SharedFolderStore, ui: u
         | services -> services.Reveal path
 
     let reload () =
-        items.Clear()
-        for f in store.All do
-            items.Add(SharedFolderItemViewModel(f, store, reveal))
+        let folders = store.All
+        let ids = folders |> List.map (fun folder -> folder.Id) |> Set.ofList
+        for item in Seq.toArray items do
+            if not (ids.Contains item.Id) then items.Remove item |> ignore
+        let peers = runtime.Node.Peers.All |> List.filter (fun peer -> not peer.RevokedByPeer)
+        for folder in folders do
+            let item =
+                match items |> Seq.tryFind (fun item -> item.Id = folder.Id) with
+                | Some item -> item.Update folder; item
+                | None ->
+                    let item = SharedFolderItemViewModel(folder, store, reveal, report)
+                    items.Add item
+                    item
+            item.UpdateDevices peers
         this.Notify(nameof this.IsEmpty)
 
     let add () : Task =
@@ -189,7 +279,7 @@ type SharedFoldersViewModel(runtime: AppRuntime, store: SharedFolderStore, ui: u
                 | Some path ->
                     try
                         let f = store.Add path
-                        report $"Папка «{f.Name}» открыта для устройств с правом просмотра"
+                        report $"Выберите, кому открыть папку «{f.Name}»"
                     with ex ->
                         report ex.Message
                 | None -> ()
@@ -217,6 +307,7 @@ type SharedFoldersViewModel(runtime: AppRuntime, store: SharedFolderStore, ui: u
     do
         reload ()
         store.Changed.Add(fun () -> Avalonia.Threading.Dispatcher.UIThread.Post(fun () -> reload ()))
+        runtime.Node.Peers.Changed.Add(fun () -> Avalonia.Threading.Dispatcher.UIThread.Post(fun () -> reload ()))
 
     member _.Items = items
     member _.IsEmpty = items.Count = 0

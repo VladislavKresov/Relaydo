@@ -13,6 +13,12 @@ module SettingKeys =
     [<Literal>]
     let ListenPort = "network.listenPort"
 
+    [<Literal>]
+    let StartWithWindows = "desktop.startWithWindows"
+
+    [<Literal>]
+    let CloseToTray = "desktop.closeToTray"
+
     /// Folder for received files; empty: PlatformServices.DownloadsDirectory.
     [<Literal>]
     let ReceiveDirectory = "files.receiveDirectory"

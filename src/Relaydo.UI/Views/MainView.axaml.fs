@@ -19,21 +19,6 @@ type internal TopLevelServices(top: TopLevel, notifications: WindowNotificationM
     static let localPaths (items: IStorageItem seq) =
         items |> Seq.choose (fun i -> i.TryGetLocalPath() |> Option.ofObj) |> List.ofSeq
 
-    let clipboard () =
-        top.Clipboard |> Option.ofObj
-        |> Option.defaultWith (fun () -> invalidOp "Системный буфер обмена недоступен")
-
-    interface ITextClipboard with
-        member _.ReadTextAsync() =
-            Dispatcher.UIThread.InvokeAsync<string option>(Func<Task<string option>>(fun () ->
-                task {
-                    let! text = (clipboard ()).TryGetTextAsync()
-                    return Option.ofObj text
-                }))
-
-        member _.WriteTextAsync(text) =
-            Dispatcher.UIThread.InvokeAsync(Func<Task>(fun () -> (clipboard ()).SetTextAsync(text)))
-
     interface IUiServices with
         member _.PickFilesAsync(title) =
             task {
@@ -86,7 +71,7 @@ type MainView() as this =
                     services <- Some created
                     created
             vm.Ui <- current
-            vm.AttachClipboard current
+            vm.AttachClipboard(ClipboardAdapter(top, vm.ClipboardDirectory))
         | _ -> ()
 
     let droppedPaths (e: DragEventArgs) =

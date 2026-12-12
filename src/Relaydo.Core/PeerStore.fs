@@ -20,7 +20,7 @@ type Permission =
     | BrowseFiles = 4
     /// Upload, rename and delete inside shared folders.
     | WriteFiles = 8
-    /// Send text to this device's clipboard.
+    /// Reserved for the legacy clipboard push permission.
     | Clipboard = 16
     /// Run actions exposed on this device.
     | Commands = 32
@@ -32,6 +32,8 @@ type Permission =
     | RemoteControl = 256
     /// Advertise this peer to devices allowed to use the local node as a relay.
     | ShareViaRelay = 512
+    /// Read a snapshot of this device's system clipboard on request.
+    | ReadClipboard = 1024
 
 module Permission =
     /// Granted to a newly paired device.

@@ -106,7 +106,7 @@ let ``links leading out of the root are refused, links inside are fine`` () =
         Assert.True(isError (SafePath.resolveUnder root [ "escape" ]))
         Assert.Equal(Path.Combine(root, "inside", "ok.txt"), ok (SafePath.resolveUnder root [ "inside"; "ok.txt" ]))
 
-        let folder = { Id = "f"; Name = "shared"; Path = root; Writable = false }
+        let folder = { Id = "f"; Name = "shared"; Path = root; Access = FolderAccess.AllPaired; Writable = false }
         let listing = ok (SharedFolderAccess.list folder "")
         let names = listing.Entries |> List.map (fun e -> e.Name)
         Assert.DoesNotContain("escape", names)
@@ -134,7 +134,7 @@ let ``shared folder listing and collection`` () =
     File.WriteAllText(Path.Combine(root, "readme.txt"), "hello")
     File.WriteAllText(Path.Combine(root, "docs", "a.txt"), "a")
     File.WriteAllText(Path.Combine(root, "docs", "deep", "b.txt"), "bb")
-    let folder = { Id = "f"; Name = "share"; Path = root; Writable = false }
+    let folder = { Id = "f"; Name = "share"; Path = root; Access = FolderAccess.AllPaired; Writable = false }
 
     let top = ok (SharedFolderAccess.list folder "")
     Assert.Equal<string list>([ "docs"; "readme.txt" ], top.Entries |> List.map (fun e -> e.Name))

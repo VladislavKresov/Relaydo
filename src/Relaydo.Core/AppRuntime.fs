@@ -137,7 +137,7 @@ type AppRuntime
                   plugin "chat" "Чат" "Сообщения, история и доставка после переподключения." false [ "devices" ] (fun get ->
                       running (ChatService(getNode get, Path.Combine(dataDir, "chat"), factory)) noStop)
                   if OperatingSystem.IsWindows() then
-                      plugin "clipboard" "Буфер обмена" "Ручная отправка текста между устройствами." false [ "devices" ] (fun get ->
+                      plugin "clipboard" "Буфер обмена" "Чтение буфера разрешённого устройства и копирование по кнопке." false [ "devices" ] (fun get ->
                           running (ClipboardService(getNode get)) noStop)
                   plugin "files" "Передача файлов" "Отправка файлов и папок, очередь и докачка." false [ "devices" ] (fun get ->
                       let transfers = TransferService(getNode get, None, dataDir, receiveDir, factory)

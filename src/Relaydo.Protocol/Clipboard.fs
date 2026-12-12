@@ -1,40 +1,82 @@
 namespace Relaydo.Protocol
 
 open System
+open System.IO
 open System.Text
 
-module ClipboardText =
+type ClipboardKind =
+    | Text = 1uy
+    | Html = 2uy
+    | RichText = 3uy
+    | Png = 4uy
+    | File = 5uy
+    | Folder = 6uy
+
+type ClipboardPart =
+    { Kind: ClipboardKind
+      Path: string
+      Bytes: byte[] }
+
+module ClipboardSnapshot =
     [<Literal>]
-    let Capability = "clipboard-text/1"
+    let Capability = "clipboard-snapshot/1"
 
     [<Literal>]
-    let PushMethod = "clipboard.push-text"
+    let OpenMethod = "clipboard.read"
 
     [<Literal>]
-    let MaxUtf8Bytes = 256 * 1024
+    let ChunkMethod = "clipboard.read-chunk"
 
-    let private version = 1uy
-    let private utf8 = UTF8Encoding(false, true)
+    [<Literal>]
+    let MaxBytes = 32 * 1024 * 1024
 
-    let encode (text: string) =
-        if text.Length = 0 then invalidArg (nameof text) "В буфере обмена нет текста"
-        if text.Contains '\u0000' then invalidArg (nameof text) "Текст содержит нулевой символ"
-        let length = utf8.GetByteCount text
-        if length > MaxUtf8Bytes then invalidArg (nameof text) "Текст в буфере обмена превышает 256 КиБ в UTF-8"
-        let payload = Array.zeroCreate<byte> (length + 1)
-        payload[0] <- version
-        utf8.GetBytes(text.AsSpan(), payload.AsSpan(1)) |> ignore
-        payload
+    [<Literal>]
+    let ChunkBytes = 128 * 1024
 
-    let decode (payload: ReadOnlyMemory<byte>) =
-        if payload.Length < 2 || payload.Length > MaxUtf8Bytes + 1 then
-            Error "Недопустимый размер текста буфера обмена"
-        elif payload.Span[0] <> version then
-            Error "Неизвестная версия формата буфера обмена"
-        else
-            try
-                let text = utf8.GetString(payload.Span.Slice 1)
-                if text.Contains '\u0000' then Error "Текст содержит нулевой символ"
-                else Ok text
-            with :? DecoderFallbackException ->
-                Error "Текст буфера обмена содержит недопустимый UTF-8"
+    [<Literal>]
+    let MaxParts = 512
+
+    let Utf8 = UTF8Encoding(false, true)
+
+    let encode (parts: ClipboardPart list) =
+        if parts.Length > MaxParts then invalidArg (nameof parts) "Слишком много объектов в буфере обмена"
+        use stream = new MemoryStream()
+        use writer = new BinaryWriter(stream, Utf8)
+        writer.Write(1uy)
+        writer.Write(parts.Length)
+        for part in parts do
+            let path = Utf8.GetBytes part.Path
+            if path.Length > 4096 || stream.Length + 9L + int64 path.Length + int64 part.Bytes.Length > int64 MaxBytes then
+                invalidArg (nameof parts) "Снимок буфера обмена превышает 32 МиБ"
+            writer.Write(byte part.Kind)
+            writer.Write(path.Length)
+            writer.Write(path)
+            writer.Write(part.Bytes.Length)
+            writer.Write(part.Bytes)
+        stream.ToArray()
+
+    let decode (data: byte[]) =
+        if data.Length > MaxBytes then raise (InvalidDataException "Снимок буфера обмена превышает 32 МиБ")
+        use stream = new MemoryStream(data, writable = false)
+        use reader = new BinaryReader(stream, Utf8)
+        let readBytes limit =
+            let length = reader.ReadInt32()
+            if length < 0 || length > limit || int64 length > stream.Length - stream.Position then
+                raise (InvalidDataException "Повреждённый снимок буфера обмена")
+            reader.ReadBytes length
+        if reader.ReadByte() <> 1uy then raise (InvalidDataException "Неизвестная версия снимка буфера обмена")
+        let count = reader.ReadInt32()
+        if count < 0 || count > MaxParts then raise (InvalidDataException "Недопустимое количество объектов в буфере")
+        let parts =
+            List.init count (fun _ ->
+                let kind = reader.ReadByte()
+                if kind < 1uy || kind > 6uy then raise (InvalidDataException "Неизвестный формат буфера обмена")
+                let path = Utf8.GetString(readBytes 4096)
+                let bytes = readBytes MaxBytes
+                let kind = LanguagePrimitives.EnumOfValue<byte, ClipboardKind> kind
+                if (kind = ClipboardKind.File || kind = ClipboardKind.Folder) <> (path <> "")
+                   || (kind = ClipboardKind.Folder && bytes.Length <> 0) then
+                    raise (InvalidDataException "Повреждённый объект буфера обмена")
+                { Kind = kind; Path = path; Bytes = bytes })
+        if stream.Position <> stream.Length then raise (InvalidDataException "Лишние данные в снимке буфера обмена")
+        parts

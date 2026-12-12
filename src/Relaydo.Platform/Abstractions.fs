@@ -2,7 +2,6 @@ namespace Relaydo.Platform
 
 open System.Collections.Generic
 open System.IO
-open System.Threading.Tasks
 open Microsoft.Extensions.Logging
 
 /// Secret storage backed by the OS (DPAPI, Keychain, Android Keystore, Secret Service).
@@ -40,11 +39,6 @@ type PlatformServices
     member _.LoggerProviders = loggerProviders
     /// Default folder for received files (the user can pick another one in settings).
     member val DownloadsDirectory = Path.Combine(appDataDirectory, "Downloads") with get, set
-
-/// Text access to the system clipboard. Callers may run off the UI thread.
-type ITextClipboard =
-    abstract ReadTextAsync: unit -> Task<string option>
-    abstract WriteTextAsync: text: string -> Task
 
 module KeyStore =
     /// F#-friendly wrapper over IKeyStore.Load.

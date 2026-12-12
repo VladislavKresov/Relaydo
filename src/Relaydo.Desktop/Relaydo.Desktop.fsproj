@@ -34,6 +34,7 @@
 
   <ItemGroup>
     <Compile Include="UpdateControls.fs" />
+    <Compile Include="WindowsDesktop.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>
 

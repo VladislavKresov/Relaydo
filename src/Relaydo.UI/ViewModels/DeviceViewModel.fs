@@ -64,7 +64,12 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     let mutable remotePath = ""
     let mutable remoteMessage = ""
     let mutable remoteBusy = false
+    let mutable navigationRevision = 0
     let mutable dropHint = false
+    let mutable snapshot: ClipboardPart list = []
+    let mutable clipboardSummary = ""
+    let mutable clipboardPreview = ""
+    let clipboardPaths = ObservableCollection<string>()
 
     let peer () = node.Peers.TryFind deviceId
     let permissions () = peer () |> Option.map (fun p -> p.Permissions) |> Option.defaultValue Permission.None
@@ -101,28 +106,33 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
             match selectedRoot with
             | None -> ()
             | Some root ->
+                navigationRevision <- navigationRevision + 1
+                let revision = navigationRevision
                 this.RemoteBusy <- true
                 try
                     try
                         let! listing = (files ()).ListAsync(deviceId, root.Id, path)
-                        entries.Clear()
-                        for e in listing.Entries do
-                            entries.Add(
-                                RemoteEntryViewModel(
-                                    e,
-                                    (fun name -> this.OpenRemote(joinPath path name)),
-                                    (fun name -> this.DownloadRemote(joinPath path name))
+                        if revision = navigationRevision then
+                            entries.Clear()
+                            for e in listing.Entries do
+                                entries.Add(
+                                    RemoteEntryViewModel(
+                                        e,
+                                        (fun name -> this.OpenRemote(joinPath path name)),
+                                        (fun name -> this.DownloadRemote(joinPath path name))
+                                    )
                                 )
-                            )
-                        this.RemotePath <- path
-                        this.RemoteMessage <-
-                            if listing.Truncated then $"Показаны первые {listing.Entries.Length} элементов"
-                            elif listing.Entries.IsEmpty then "Папка пуста"
-                            else ""
+                            this.RemotePath <- path
+                            this.RemoteMessage <-
+                                if listing.Truncated then $"Показаны первые {listing.Entries.Length} элементов"
+                                elif listing.Entries.IsEmpty then "Папка пуста"
+                                else ""
                     with ex ->
-                        this.RemoteMessage <- ex.Message
+                        if revision = navigationRevision then
+                            entries.Clear()
+                            this.RemoteMessage <- ex.Message
                 finally
-                    this.RemoteBusy <- false
+                    if revision = navigationRevision then this.RemoteBusy <- false
         }
 
     let loadRoots () : Task =
@@ -131,12 +141,17 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
             try
                 try
                     let! list = (files ()).GetRootsAsync deviceId
+                    let previous = selectedRoot |> Option.map (fun root -> root.Id)
+                    this.SelectedRoot <- null
                     roots.Clear()
                     for r in list do
                         roots.Add r
                     entries.Clear()
                     this.RemoteMessage <- if list.IsEmpty then "Устройство ничего не раздаёт" else ""
-                    this.SelectedRoot <- (match list with r :: _ -> box r | [] -> null)
+                    this.SelectedRoot <-
+                        list |> List.tryFind (fun root -> Some root.Id = previous)
+                        |> Option.orElseWith (fun () -> List.tryHead list)
+                        |> Option.map box |> Option.toObj
                 with
                 | :? RpcException as ex when ex.Status = RpcStatus.Forbidden ->
                     this.RemoteMessage <- "Устройство не разрешило этому устройству просматривать свои папки"
@@ -194,22 +209,66 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
                 | _ -> ()
             })
 
-    let sendClipboardCommand =
+    let setClipboard parts summary preview =
+        snapshot <- parts
+        clipboardSummary <- summary
+        clipboardPreview <- preview
+        clipboardPaths.Clear()
+        for part in parts do
+            match part.Kind with
+            | ClipboardKind.File -> clipboardPaths.Add($"{part.Path} · {Format.bytes (int64 part.Bytes.Length)}")
+            | ClipboardKind.Folder -> clipboardPaths.Add(part.Path + "/")
+            | _ -> ()
+        this.Notify(nameof this.HasClipboardSnapshot)
+        this.Notify(nameof this.ClipboardSummary)
+        this.Notify(nameof this.ClipboardPreview)
+
+    let readClipboardCommand =
         AsyncRelayCommand(fun () ->
             attempt (fun () ->
                 task {
                     match clipboard with
                     | None -> ()
                     | Some service ->
-                        do! service.SendAsync deviceId
-                        let name = peer () |> Option.map (fun record -> record.Name) |> Option.defaultValue deviceId
-                        report $"Текст скопирован в буфер обмена «{name}»"
+                        setClipboard [] "Чтение…" ""
+                        try
+                            let! parts = service.ReadRemoteAsync deviceId
+                            let formats =
+                                parts |> List.map (fun part ->
+                                    match part.Kind with
+                                    | ClipboardKind.Text -> "текст"
+                                    | ClipboardKind.Html -> "HTML"
+                                    | ClipboardKind.RichText -> "RTF"
+                                    | ClipboardKind.Png -> "изображение"
+                                    | _ -> "файлы и папки") |> List.distinct |> String.concat ", "
+                            let preview =
+                                parts |> List.tryFind (fun part -> part.Kind = ClipboardKind.Text)
+                                |> Option.map (fun part ->
+                                    let text = ClipboardSnapshot.Utf8.GetString part.Bytes
+                                    if text.Length > 4000 then text.Substring(0, 4000) + "…" else text)
+                                |> Option.defaultValue ""
+                            let size = parts |> List.sumBy (fun part -> int64 part.Bytes.Length) |> Format.bytes
+                            setClipboard parts (if parts.IsEmpty then "Буфер обмена пуст" else $"{formats} · {size}") preview
+                        with ex ->
+                            setClipboard [] ex.Message ""
+                }))
+
+    let copyClipboardCommand =
+        AsyncRelayCommand(fun () ->
+            attempt (fun () ->
+                task {
+                    match clipboard with
+                    | Some service when not snapshot.IsEmpty ->
+                        do! service.CopyLocalAsync snapshot
+                        report "Содержимое скопировано в ваш буфер обмена"
+                    | _ -> ()
                 }))
 
     let sendCommand = RelayCommand(send)
     let sendFilesCommand = AsyncRelayCommand(fun () -> pickAndSend false)
     let sendFolderCommand = AsyncRelayCommand(fun () -> pickAndSend true)
     let loadRootsCommand = AsyncRelayCommand(fun () -> loadRoots ())
+    let refreshDirectoryCommand = AsyncRelayCommand(fun () -> loadDirectory remotePath)
     let upCommand =
         AsyncRelayCommand(fun () ->
             match remotePath.LastIndexOf '/' with
@@ -251,10 +310,15 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
         and set v = setPermission Permission.Messages v
 
     member _.AllowClipboard
-        with get () = Permission.has Permission.Clipboard (permissions ())
-        and set v = setPermission Permission.Clipboard v
+        with get () = Permission.has Permission.ReadClipboard (permissions ())
+        and set v = setPermission Permission.ReadClipboard v
 
-    member _.SendClipboardCommand = sendClipboardCommand
+    member _.ReadClipboardCommand = readClipboardCommand
+    member _.CopyClipboardCommand = copyClipboardCommand
+    member _.ClipboardSummary = clipboardSummary
+    member _.ClipboardPreview = clipboardPreview
+    member _.ClipboardPaths = clipboardPaths
+    member _.HasClipboardSnapshot = not snapshot.IsEmpty
 
     member _.AllowReceiveFiles
         with get () = Permission.has Permission.ReceiveFiles (permissions ())
@@ -309,7 +373,10 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
                 | :? SharedRoot as r -> Some r
                 | _ -> None
             if next <> selectedRoot then
+                navigationRevision <- navigationRevision + 1
                 selectedRoot <- next
+                entries.Clear()
+                this.RemotePath <- ""
                 this.Notify(nameof this.SelectedRoot)
                 this.Notify(nameof this.CanUpload)
                 this.Notify(nameof this.HasRoot)
@@ -337,6 +404,7 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     member _.CanUpload = selectedRoot |> Option.exists (fun r -> r.Writable)
     member _.HasRoot = selectedRoot.IsSome
     member _.LoadRootsCommand = loadRootsCommand
+    member _.RefreshDirectoryCommand = refreshDirectoryCommand
     member _.UpCommand = upCommand
     member _.DownloadFolderCommand = downloadFolderCommand
     member _.UploadCommand = uploadCommand

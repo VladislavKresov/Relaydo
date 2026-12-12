@@ -448,10 +448,14 @@ type MainViewModel(runtime: AppRuntime option) as this =
         with get () = ui
         and set v = ui <- v
 
-    member internal _.AttachClipboard(adapter: Relaydo.Platform.ITextClipboard) =
+    member internal _.ClipboardDirectory =
+        let data = runtime |> Option.map (fun r -> r.Platform.AppDataDirectory) |> Option.defaultValue (System.IO.Path.GetTempPath())
+        System.IO.Path.Combine(data, "clipboard-files")
+
+    member internal _.AttachClipboard(adapter: IClipboardAdapter) =
         runtime
         |> Option.bind (fun r -> r.Clipboard)
-        |> Option.iter (fun clipboard -> clipboard.AttachClipboard(Some adapter))
+        |> Option.iter (fun clipboard -> clipboard.AttachClipboard(adapter))
 
     /// Device tab index stays fixed when optional tabs are hidden.
     member _.SelectedTab

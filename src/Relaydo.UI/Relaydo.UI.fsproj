@@ -18,6 +18,7 @@
     <Compile Include="ViewModels\DeviceViewModel.fs" />
     <Compile Include="ViewModels\TransferViewModels.fs" />
     <Compile Include="ViewModels\MainViewModel.fs" />
+    <Compile Include="Views\ClipboardAdapter.fs" />
     <Compile Include="Views\MainView.axaml.fs" />
     <Compile Include="Views\MainWindow.axaml.fs" />
     <Compile Include="ViewLocator.fs" />

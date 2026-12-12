@@ -9,7 +9,7 @@
         Icon="/Assets/avalonia-logo.ico"
         Title="Relaydo">
     <DockPanel>
-        <ContentControl x:Name="DesktopTools" DockPanel.Dock="Bottom" />
+        <StackPanel x:Name="DesktopTools" DockPanel.Dock="Bottom" />
         <views:MainView />
     </DockPanel>
 </Window>

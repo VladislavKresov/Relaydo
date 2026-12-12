@@ -62,6 +62,7 @@ type internal IncomingFile =
 type internal Incoming =
     { Id: Guid
       PeerId: string
+      Target: TransferTarget option
       /// Folder the entries are placed in.
       Location: string
       /// Hidden folder with the partial files, inside Location (same volume: the final move is a rename).
@@ -431,6 +432,7 @@ type TransferService
         let x = JsonObject()
         x["id"] <- JsonValue.Create(i.Id.ToString "N")
         x["peer"] <- JsonValue.Create i.PeerId
+        i.Target |> Option.iter (fun target -> x["target"] <- targetToJson target)
         x["location"] <- JsonValue.Create i.Location
         x["staging"] <- JsonValue.Create i.Staging
         x["createdAt"] <- Json.timeValue i.CreatedAt
@@ -489,6 +491,7 @@ type TransferService
                         let i =
                             { Id = id
                               PeerId = peer
+                              Target = match x["target"] with | :? JsonObject as target -> targetOfJson target | _ -> None
                               Location = location
                               Staging = staging
                               Files = files
@@ -847,7 +850,7 @@ type TransferService
             else
                 match sharedFolders |> Option.bind (fun folders -> folders.TryFind rootId) with
                 | None -> Error "Общая папка не найдена"
-                | Some f when not f.Writable -> Error "Общая папка только для чтения"
+                | Some f when not (FolderAccess.canWrite peer f) -> Error "Нет разрешения на запись в эту папку"
                 | Some f ->
                     match SharedFolderAccess.resolve f dir with
                     | Ok full when Directory.Exists full -> Ok full
@@ -857,6 +860,21 @@ type TransferService
     let sameEntries (i: Incoming) (entries: FileEntry list) =
         entries.Length = i.Files.Length
         && List.forall2 (fun (e: FileEntry) (f: IncomingFile) -> e.Path = f.Path && e.Size = f.Size) entries (List.ofArray i.Files)
+
+    let mayResume (peer: PeerRecord) (target: TransferTarget) (incoming: Incoming) =
+        let sameLocation path =
+            let comparison = if OperatingSystem.IsWindows() then StringComparison.OrdinalIgnoreCase else StringComparison.Ordinal
+            String.Equals(Path.GetFullPath incoming.Location, Path.GetFullPath path, comparison)
+        match incoming.Target, target with
+        | Some original, _ when original <> target -> false
+        | _, Shared _ ->
+            match destinationFor peer target with
+            | Ok location -> sameLocation location
+            | Error _ -> false
+        | Some _, Inbox -> Permission.has Permission.ReceiveFiles peer.Permissions
+        | None, Inbox -> Permission.has Permission.ReceiveFiles peer.Permissions && sameLocation (receiveDirectory ())
+        | None, Requested _ -> sameLocation (receiveDirectory ())
+        | Some _, Requested _ -> true
 
     /// How much of each entry is already here; hashes the partial files (may take a while: not on the network thread).
     let resumeOffsets (i: Incoming) : int64 list =
@@ -913,9 +931,8 @@ type TransferService
                 match existing with
                 | _ when sharedFolders.IsNone && offer.Target <> Inbox ->
                     Error "Плагин общих папок выключен"
-                | Some i when sharedFolders.IsNone && not (String.Equals(Path.GetFullPath i.Location, Path.GetFullPath(receiveDirectory ()), if OperatingSystem.IsWindows() then StringComparison.OrdinalIgnoreCase else StringComparison.Ordinal)) ->
-                    Error "Передача ожидает включения общих папок или прежней папки приёма"
                 | Some i when i.PeerId <> peer.DeviceId -> Error "Неизвестная передача"
+                | Some i when not (mayResume peer offer.Target i) -> Error "Доступ к месту назначения передачи изменился"
                 | Some i when not (sameEntries i offer.Entries) -> Error "Список файлов передачи изменился"
                 | Some i -> Ok i
                 | None ->
@@ -925,6 +942,7 @@ type TransferService
                         |> Result.map (fun files ->
                             { Id = offer.TransferId
                               PeerId = peer.DeviceId
+                              Target = Some offer.Target
                               Location = location
                               Staging = Path.Combine(location, stagingPrefix + offer.TransferId.ToString("N").Substring(0, 12))
                               Files = files
@@ -1099,17 +1117,21 @@ type TransferService
 
     // ------------------------------------------------------------ shared folders (serving)
 
-    let onRoots (_: RpcContext) (_: byte[]) : Task<byte[]> =
+    let onRoots (ctx: RpcContext) (_: byte[]) : Task<byte[]> =
         sharedFolders.Value.All
-        |> List.map (fun f -> { Id = f.Id; Name = f.Name; Writable = f.Writable })
+        |> List.filter (FolderAccess.canRead ctx.Peer)
+        |> List.map (fun f -> { Id = f.Id; Name = f.Name; Writable = FolderAccess.canWrite ctx.Peer f })
         |> Files.encodeRoots
         |> Task.FromResult
 
-    let onList (_: RpcContext) (payload: byte[]) : Task<byte[]> =
+    let readableFolder (ctx: RpcContext) id =
+        sharedFolders.Value.TryFind id |> Option.filter (FolderAccess.canRead ctx.Peer)
+
+    let onList (ctx: RpcContext) (payload: byte[]) : Task<byte[]> =
         match Files.decodeListRequest (ReadOnlyMemory payload) with
         | Error e -> Task.FromException<byte[]>(InvalidDataException e)
         | Ok req ->
-            match sharedFolders.Value.TryFind req.RootId with
+            match readableFolder ctx req.RootId with
             | None -> Task.FromException<byte[]>(InvalidOperationException "Общая папка не найдена")
             | Some f ->
                 match SharedFolderAccess.list f req.Path with
@@ -1122,7 +1144,7 @@ type TransferService
         match Files.decodeDownload (ReadOnlyMemory payload) with
         | Error e -> Task.FromException<byte[]>(InvalidDataException e)
         | Ok req ->
-            match sharedFolders.Value.TryFind req.RootId with
+            match readableFolder ctx req.RootId with
             | None -> Task.FromException<byte[]>(InvalidOperationException "Общая папка не найдена")
             | Some f ->
                 match SharedFolderAccess.collect f req.Paths with
@@ -1141,9 +1163,9 @@ type TransferService
     let enableSharedFolders (store: SharedFolderStore) =
         if sharedFolders.IsSome then invalidOp "Shared folders already enabled"
         sharedFolders <- Some store
-        node.RegisterRpc(FileMethods.Roots, Permission.BrowseFiles, onRoots)
-        node.RegisterRpc(FileMethods.ListDir, Permission.BrowseFiles, onList)
-        node.RegisterRpc(FileMethods.Download, Permission.BrowseFiles, onDownload)
+        node.RegisterRpc(FileMethods.Roots, Permission.None, onRoots)
+        node.RegisterRpc(FileMethods.ListDir, Permission.None, onList)
+        node.RegisterRpc(FileMethods.Download, Permission.None, onDownload)
         node.AddCapability "shared-folders/1"
 
     do

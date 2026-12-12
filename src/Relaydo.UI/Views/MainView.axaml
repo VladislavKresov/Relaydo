@@ -272,10 +272,11 @@
                                                 </DataTemplate>
                                             </ComboBox.ItemTemplate>
                                         </ComboBox>
-                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
                                             <Button Content="↑" Command="{Binding UpCommand}" Padding="10,2" />
                                             <TextBlock Grid.Column="1" Text="{Binding RemotePathText}" VerticalAlignment="Center"
                                                        TextTrimming="CharacterEllipsis" />
+                                            <Button Grid.Column="2" Content="Обновить папку" Command="{Binding RefreshDirectoryCommand}" IsEnabled="{Binding HasRoot}" />
                                         </Grid>
                                         <ProgressBar IsIndeterminate="True" IsVisible="{Binding RemoteBusy}" />
                                         <TextBlock Text="{Binding RemoteMessage}" Classes="muted"
@@ -310,9 +311,9 @@
                                     <StackPanel Spacing="6">
                                         <TextBlock Text="Что этому устройству можно здесь" FontWeight="SemiBold" />
                                         <CheckBox Content="Присылать сообщения" IsVisible="{Binding HasChat}" IsChecked="{Binding AllowMessages}" />
-                                        <CheckBox Content="Присылать текст в мой буфер обмена" IsVisible="{Binding HasClipboard}" IsChecked="{Binding AllowClipboard}" />
+                                        <CheckBox Content="Читать мой буфер обмена по запросу" IsVisible="{Binding HasClipboard}" IsChecked="{Binding AllowClipboard}" />
                                         <CheckBox Content="Присылать файлы" IsVisible="{Binding HasFiles}" IsChecked="{Binding AllowReceiveFiles}" />
-                                        <CheckBox Content="Просматривать и скачивать мои общие папки" IsVisible="{Binding HasSharedFolders}" IsChecked="{Binding AllowBrowse}" />
+                                        <CheckBox Content="Просматривать папки с доступом по правам устройства" IsVisible="{Binding HasSharedFolders}" IsChecked="{Binding AllowBrowse}" />
                                         <CheckBox Content="Загружать в мои общие папки (если папка разрешает запись)" IsVisible="{Binding HasSharedFolders}" IsChecked="{Binding AllowWrite}" />
                                         <CheckBox Content="Подключаться к другим устройствам через это устройство" IsVisible="{Binding HasRelay}" IsChecked="{Binding AllowRelay}" />
                                     </StackPanel>
@@ -326,8 +327,28 @@
                                     </StackPanel>
                                 </Border>
 
-                                <Button Content="Отправить текст из буфера обмена" Command="{Binding SendClipboardCommand}"
-                                        IsVisible="{Binding HasClipboard}" IsEnabled="{Binding IsOnline}" />
+                                <Border Classes="card" IsVisible="{Binding HasClipboard}">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Text="Буфер обмена устройства" FontWeight="SemiBold" />
+                                        <WrapPanel ItemSpacing="8" LineSpacing="4">
+                                            <Button Content="Прочитать" Command="{Binding ReadClipboardCommand}" IsEnabled="{Binding IsOnline}" />
+                                            <Button Content="Скопировать" Command="{Binding CopyClipboardCommand}" IsEnabled="{Binding HasClipboardSnapshot}" />
+                                        </WrapPanel>
+                                        <TextBlock Text="{Binding ClipboardSummary}" Classes="muted" TextWrapping="Wrap" />
+                                        <ScrollViewer MaxHeight="120">
+                                            <ItemsControl ItemsSource="{Binding ClipboardPaths}">
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="x:String">
+                                                        <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </ScrollViewer>
+                                        <ScrollViewer MaxHeight="120" IsVisible="{Binding ClipboardPreview, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                            <TextBlock Text="{Binding ClipboardPreview}" TextWrapping="Wrap" />
+                                        </ScrollViewer>
+                                    </StackPanel>
+                                </Border>
                                 <Button Content="Очистить переписку" Command="{Binding ClearChatCommand}" IsVisible="{Binding HasChat}" HorizontalAlignment="Right" />
                             </StackPanel>
                         </ScrollViewer>
@@ -405,7 +426,7 @@
                                 <Button Grid.Column="1" Content="Добавить папку…" Command="{Binding AddCommand}" Classes="accent" />
                             </Grid>
                             <TextBlock Classes="muted"
-                                       Text="Устройства с правом «Просматривать мои общие папки» видят эти папки и могут скачивать из них. Загружать можно только в папки с отметкой «Запись» и только устройствам с правом на загрузку." />
+                                       Text="Выберите доступ отдельно для каждой папки. Загружать файлы могут устройства с правом на запись, если у папки включена «Запись»." />
                             <TextBlock Classes="muted" IsVisible="{Binding IsEmpty}" Text="Пока ничего не раздаётся." />
                             <ItemsControl ItemsSource="{Binding Items}">
                                 <ItemsControl.ItemsPanel>
@@ -416,7 +437,7 @@
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:SharedFolderItemViewModel">
                                         <Border Classes="card">
-                                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+                                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
                                                 <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
                                                 <StackPanel Grid.Column="1" Grid.RowSpan="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                                     <CheckBox Content="Запись" IsChecked="{Binding Writable}" />
@@ -424,6 +445,24 @@
                                                     <Button Content="Убрать" Command="{Binding RemoveCommand}" />
                                                 </StackPanel>
                                                 <TextBlock Grid.Row="1" Text="{Binding Path}" Classes="muted" TextTrimming="CharacterEllipsis" />
+                                                <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Spacing="6">
+                                                    <TextBlock Text="{Binding AudienceText}" Classes="muted" TextWrapping="Wrap" />
+                                                    <ComboBox SelectedIndex="{Binding AccessMode, Mode=TwoWay}" AutomationProperties.Name="Доступ к папке">
+                                                        <ComboBoxItem Content="Выбранным устройствам" />
+                                                        <ComboBoxItem Content="Всем сопряжённым устройствам" />
+                                                        <ComboBoxItem Content="По правам устройства" />
+                                                    </ComboBox>
+                                                    <ItemsControl ItemsSource="{Binding Devices}" IsVisible="{Binding SelectDevices}">
+                                                        <ItemsControl.ItemsPanel>
+                                                            <ItemsPanelTemplate><WrapPanel ItemSpacing="12" LineSpacing="4" /></ItemsPanelTemplate>
+                                                        </ItemsControl.ItemsPanel>
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate x:DataType="vm:SharedFolderPeerViewModel">
+                                                                <CheckBox Content="{Binding Name}" IsChecked="{Binding Selected, Mode=TwoWay}" />
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </StackPanel>
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
