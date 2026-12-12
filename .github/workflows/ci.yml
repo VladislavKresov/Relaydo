@@ -31,7 +31,7 @@ jobs:
         env:
           RELAYDO_TEST_LOG: ${{ github.workspace }}/TestResults/nodes
         run: dotnet test tests/Relaydo.Core.Tests -c Release --no-build --logger trx --results-directory TestResults
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: windows-test-results
