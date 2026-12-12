@@ -53,6 +53,7 @@ type PeerRecord =
       EndPoints: IPEndPoint list
       /// What the device may do here.
       Permissions: Permission
+      ExtensionGrants: Set<string>
       /// The device removed the pairing on its side (it refused our token).
       RevokedByPeer: bool }
 
@@ -96,6 +97,9 @@ type PeerStore(path: string, keyStore: IKeyStore) =
             eps.Add(JsonValue.Create(string ep))
         o["endPoints"] <- eps
         o["permissions"] <- JsonValue.Create(int r.Permissions)
+        let grants = JsonArray()
+        for grant in r.ExtensionGrants do grants.Add(JsonValue.Create grant)
+        o["extensionGrants"] <- grants
         o["revokedByPeer"] <- JsonValue.Create r.RevokedByPeer
         o
 
@@ -165,6 +169,7 @@ type PeerStore(path: string, keyStore: IKeyStore) =
                                 | _ -> None)
                           EndPoints = endPoints
                           Permissions = perms
+                          ExtensionGrants = Json.strings o "extensionGrants" |> Set.ofList
                           RevokedByPeer = revoked }
             | _ -> None
         with :? FormatException ->
@@ -239,8 +244,12 @@ type PeerStore(path: string, keyStore: IKeyStore) =
                     let updated = f r
                     result <- Some updated
                     if updated <> r then
+                        let previous = peers
                         peers <- Map.add deviceId updated peers
-                        save ()
+                        try save ()
+                        with _ ->
+                            peers <- previous
+                            reraise ()
                         true
                     else
                         false

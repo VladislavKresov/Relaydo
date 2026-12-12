@@ -10,6 +10,6 @@
         Title="Relaydo">
     <DockPanel>
         <StackPanel x:Name="DesktopTools" DockPanel.Dock="Bottom" />
-        <views:MainView />
+        <views:MainView x:Name="RootView" />
     </DockPanel>
 </Window>

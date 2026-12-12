@@ -449,8 +449,7 @@ type MainViewModel(runtime: AppRuntime option) as this =
         and set v = ui <- v
 
     member internal _.ClipboardDirectory =
-        let data = runtime |> Option.map (fun r -> r.Platform.AppDataDirectory) |> Option.defaultValue (System.IO.Path.GetTempPath())
-        System.IO.Path.Combine(data, "clipboard-files")
+        runtime |> Option.map (fun r -> System.IO.Path.Combine(r.Platform.AppDataDirectory, "clipboard-files"))
 
     member internal _.AttachClipboard(adapter: IClipboardAdapter) =
         runtime
@@ -493,6 +492,13 @@ type MainViewModel(runtime: AppRuntime option) as this =
     member _.HasTransfers = transfersVm.IsSome
     member _.HasSharedFolders = runtime |> Option.exists (fun r -> r.SharedFolders.IsSome)
     member _.PluginItems = pluginItems
+    member _.ExtensionSummary =
+        match runtime with
+        | Some rt when OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || OperatingSystem.IsLinux() && not (OperatingSystem.IsAndroid()) ->
+            let directory = System.IO.Path.Combine(rt.Platform.AppDataDirectory, "extensions")
+            let count = rt.Extensions.Actions.Length
+            $"Внешние действия · {count}\nМанифесты API v1 — {directory}\nРазрешения выдаются на странице устройства."
+        | _ -> "На странице устройства можно запускать разрешённые действия."
     member _.HasRelay = runtime |> Option.exists (fun r -> r.Plugins.IsActive "relay")
     member _.RelayedDevices = relayed
     member _.HasRelayedDevices = relayed.Count > 0

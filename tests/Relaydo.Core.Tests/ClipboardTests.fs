@@ -1,6 +1,7 @@
 module Relaydo.Core.Tests.ClipboardTests
 
 open System
+open System.IO
 open System.Threading.Tasks
 open Xunit
 open Relaydo.Core
@@ -27,6 +28,44 @@ let private enable (node: TestNode) (adapter: IClipboardAdapter) =
     let service = ClipboardService(node.Node)
     service.AttachClipboard(adapter)
     service
+
+[<Fact>]
+let ``clipboard cache prunes old copies while keeping files still on the clipboard`` () =
+    use dir = new TestDirectory()
+    let active = dir.File(Guid.NewGuid().ToString("N"))
+    let old = dir.File(Guid.NewGuid().ToString("N"))
+    let other = dir.File("unmanaged")
+    let name = Path.Combine("folder", "sample.txt")
+    for copy in [ active; old; other ] do
+        Directory.CreateDirectory(Path.Combine(copy, "folder")) |> ignore
+        File.WriteAllText(Path.Combine(copy, name), "hello")
+    let cache = ClipboardFileCache dir.Path
+    let clipboardPaths = Some [ Path.Combine(active, name) ]
+    cache.Prune(clipboardPaths, 0L)
+    cache.Prune(clipboardPaths, 299999L)
+    Assert.True(Directory.Exists old)
+    cache.Prune(clipboardPaths, 300000L)
+    Assert.False(Directory.Exists old)
+    Assert.True(File.Exists(Path.Combine(active, name)))
+    Assert.True(Directory.Exists other)
+    cache.Prune(Some [], 300001L)
+    cache.Prune(Some [], 600001L)
+    Assert.False(Directory.Exists active)
+
+[<Fact>]
+let ``clipboard cache restarts the grace period after an unknown or renewed reference`` () =
+    use dir = new TestDirectory()
+    let copy = dir.File(Guid.NewGuid().ToString("N"))
+    Directory.CreateDirectory copy |> ignore
+    let cache = ClipboardFileCache dir.Path
+    cache.Prune(Some [], 0L)
+    cache.Prune(None, 300001L)
+    cache.Prune(Some [], 300002L)
+    cache.Prune(Some [ dir.Path ], 600003L)
+    cache.Prune(Some [], 600004L)
+    Assert.True(Directory.Exists copy)
+    cache.Prune(Some [], 900004L)
+    Assert.False(Directory.Exists copy)
 
 [<Fact>]
 let ``reading several clipboard formats requires a grant and leaves the local clipboard intact until copy`` () =

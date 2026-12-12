@@ -43,6 +43,8 @@ type MainView() as this =
     inherit UserControl()
 
     let mutable services: TopLevelServices option = None
+    let clipboardCleanup = DispatcherTimer(Interval = TimeSpan.FromSeconds 30.)
+    let mutable clipboardAdapter: ClipboardAdapter option = None
 
     do AvaloniaXamlLoader.Load(this)
 
@@ -60,6 +62,8 @@ type MainView() as this =
 
     /// Gives the view model the window's services once both exist.
     let connect () =
+        clipboardCleanup.Stop()
+        clipboardAdapter <- None
         match viewModel (), TopLevel.GetTopLevel this with
         | Some vm, NonNull top ->
             let current =
@@ -74,15 +78,21 @@ type MainView() as this =
             let systemClipboard () =
                 top.Clipboard |> Option.ofObj
                 |> Option.defaultWith (fun () -> invalidOp "Системный буфер обмена недоступен")
-            vm.AttachClipboard(ClipboardAdapter(
-                top, vm.ClipboardDirectory,
-                (fun () -> (systemClipboard ()).TryGetDataAsync()),
-                (fun data ->
-                    task {
-                        let target = systemClipboard ()
-                        do! target.SetDataAsync(data)
-                        if OperatingSystem.IsWindows() then do! target.FlushAsync()
-                    })))
+            vm.ClipboardDirectory |> Option.iter (fun directory ->
+                let adapter = ClipboardAdapter(
+                    top, directory,
+                    (fun () -> (systemClipboard ()).TryGetDataAsync()),
+                    (fun data ->
+                        task {
+                            let target = systemClipboard ()
+                            do! target.SetDataAsync(data)
+                            if OperatingSystem.IsWindows() then do! target.FlushAsync()
+                        }))
+                vm.AttachClipboard adapter
+                if OperatingSystem.IsWindows() then
+                    clipboardAdapter <- Some adapter
+                    clipboardCleanup.Start()
+                    adapter.PruneAsync() |> ignore)
         | _ -> ()
 
     let droppedPaths (e: DragEventArgs) =
@@ -91,10 +101,23 @@ type MainView() as this =
         | items -> items |> Seq.choose (fun i -> i.TryGetLocalPath() |> Option.ofObj) |> List.ofSeq
 
     do
+        clipboardCleanup.Tick.Add(fun _ -> clipboardAdapter |> Option.iter (fun adapter -> adapter.PruneAsync() |> ignore))
+
         // Drag and drop files onto a device page sends them.
         match this.FindControl<Grid>("DevicePage") with
         | null -> ()
         | page ->
+            let tools = this.FindControl<ScrollViewer>("DeviceTools") |> nonNull
+            let mutable stacked = false
+            page.SizeChanged.Add(fun change ->
+                let compact = change.NewSize.Width < 680.
+                if compact <> stacked then
+                    stacked <- compact
+                    page.ColumnDefinitions <- ColumnDefinitions(if compact then "*" else "*,360")
+                    page.RowDefinitions <- RowDefinitions(if compact then "2*,3*" else "*")
+                    page.RowSpacing <- if compact then 8. else 0.
+                    Grid.SetColumn(tools, if compact then 0 else 1)
+                    Grid.SetRow(tools, if compact then 1 else 0))
             DragDrop.SetAllowDrop(page, true)
             DragDrop.AddDragOverHandler(
                 page,
@@ -142,6 +165,11 @@ type MainView() as this =
     override _.OnAttachedToVisualTree(e) =
         base.OnAttachedToVisualTree e
         connect ()
+
+    override _.OnDetachedFromVisualTree(e) =
+        clipboardCleanup.Stop()
+        clipboardAdapter <- None
+        base.OnDetachedFromVisualTree e
 
     override _.OnDataContextChanged(e) =
         base.OnDataContextChanged e

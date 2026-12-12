@@ -1,0 +1,284 @@
+module Relaydo.Core.Tests.ExtensionTests
+
+open System
+open System.IO
+open System.Text.Json.Nodes
+open System.Threading
+open System.Threading.Tasks
+open Xunit
+open Relaydo.Core
+open Relaydo.Core.Tests.TestNodes
+open Relaydo.Extensions
+open Relaydo.Platform.Desktop
+
+let private broker (device: TestNode) actions =
+    ExtensionService(device.Node, actions, testLoggerFactory.CreateLogger "extensions")
+
+[<Fact>]
+let ``a terminal calls only granted actions of an independent local service`` () =
+    task {
+        use hostDir = new TestDirectory()
+        use clientDir = new TestDirectory()
+        use host = new TestNode(hostDir.Path, "Host")
+        use client = new TestNode(clientDir.Path, "Terminal")
+        use stop = new CancellationTokenSource()
+        let service = ActionService "example.text"
+        let mutable calls = 0
+        service.Add("count", "Count", JsonValue.Create("example"), fun call _ ->
+            Interlocked.Increment(&calls) |> ignore
+            Assert.Equal(client.Id, call.Caller)
+            Task.FromResult<JsonNode | null>(JsonValue.Create(call.Input.GetString() |> nonNull |> String.length)))
+        service.Add("other", "Other", null, fun _ _ -> failwith "not granted")
+        let running = service.RunAsync(hostDir.Path, freePort (), stop.Token)
+        try
+            let manifest = hostDir.File("extensions/example.text.json")
+            do! waitUntil "SDK ready" (TimeSpan.FromSeconds 10.) (fun () -> File.Exists manifest || running.IsCompleted)
+            if running.IsCompleted then do! running
+            let load () = DesktopExtensions.Load(hostDir.Path, Action<string>(fun file -> failwith file))
+            let actions = load ()
+            let! direct = actions[0].InvokeAsync(client.Id, "\"test\"", stop.Token)
+            Assert.Equal("4", direct)
+            calls <- 0
+            let api = broker host actions
+            let terminal = broker client [||]
+            do! host.StartAsync()
+            do! client.StartAsync()
+            let! _ = pairByCode host client
+            let! empty = terminal.ListAsync host.Id
+            Assert.Empty empty
+            let count = actions[0].Descriptor
+            let denied action =
+                Assert.ThrowsAsync<RpcException>(fun () -> terminal.InvokeAsync(host.Id, action, "\"hello\"") :> Task)
+            let! refused = denied count
+            Assert.Equal(Relaydo.Protocol.RpcStatus.Forbidden, refused.Status)
+            Assert.Equal(0, calls)
+            api.SetAllowed(client.Id, count, true)
+            let! visible = terminal.ListAsync host.Id
+            Assert.Equal<ExtensionAction list>([count], visible)
+            let! _ = denied actions[1].Descriptor
+            let! result = terminal.InvokeAsync(host.Id, visible.Head, "\"Привет\"")
+            Assert.Equal("6", result)
+            Assert.Equal(1, calls)
+            let saved = PeerStore(hostDir.File "peers.json", FileKeyStore(hostDir.File "keys"))
+            Assert.Contains(count.Key, (saved.TryFind client.Id).Value.ExtensionGrants)
+
+            let config = (JsonNode.Parse(File.ReadAllText manifest) |> nonNull).AsObject()
+            config["token"] <- JsonValue.Create(String('0', 64))
+            File.WriteAllText(manifest, config.ToJsonString())
+            let invalidToken = (load ())[0]
+            let! _ = Assert.ThrowsAsync<InvalidDataException>(fun () ->
+                invalidToken.InvokeAsync(client.Id, "{}", stop.Token) :> Task)
+            config["certificateSha256"] <- JsonValue.Create(String('0', 64))
+            File.WriteAllText(manifest, config.ToJsonString())
+            let replaced = (load ())[0]
+            Assert.NotEqual<string>(count.Key, replaced.Descriptor.Key)
+            let! _ = denied replaced.Descriptor
+            let! _ = Assert.ThrowsAnyAsync<Net.Http.HttpRequestException>(fun () ->
+                replaced.InvokeAsync(client.Id, "\"test\"", stop.Token) :> Task)
+            Assert.Equal(1, calls)
+            api.SetAllowed(client.Id, count, false)
+            let! _ = denied count
+            Assert.Equal(1, calls)
+        finally
+            stop.Cancel()
+        do! running
+    }
+
+[<Fact>]
+let ``invalid and conflicting local manifests fail closed`` () =
+    use dir = new TestDirectory()
+    let directory = Directory.CreateDirectory(dir.File "extensions")
+    let write name (contents: string) = File.WriteAllText(Path.Combine(directory.FullName, name + ".json"), contents)
+    let manifest =
+        """{"api":1,"id":"example","port":47474,"token":"TOKEN","certificateSha256":"PIN","actions":[{"id":"test","title":"Test"}]}"""
+            .Replace("TOKEN", String('a',64)).Replace("PIN", String('b',64))
+    write "broken" "{"
+    write "future" (manifest.Replace("\"api\":1", "\"api\":2"))
+    write "duplicate" (manifest.Replace("\"api\":1", "\"api\":1,\"api\":1"))
+    write "one" manifest
+    let errors = ResizeArray<string>()
+    let load () = DesktopExtensions.Load(dir.Path, Action<string>(errors.Add))
+    Assert.Single(load ()) |> ignore
+    Assert.Equal(3, errors.Count)
+    write "two" manifest
+    Assert.Empty(load ())
+
+[<Fact>]
+let ``revoking an action cancels a running call and isolates its errors`` () =
+    task {
+        use hostDir = new TestDirectory()
+        use clientDir = new TestDirectory()
+        use host = new TestNode(hostDir.Path, "Host")
+        use client = new TestNode(clientDir.Path, "Terminal")
+        let entered = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        let cancelled = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        let action = { Id = "demo.wait"; Title = "Wait"; Revision = String('a',64); Example = "{}"; Mode = "call"; Choices = "{}" }
+        let handler =
+            { new IExtensionAction with
+                member _.Descriptor = action
+                member _.InvokeAsync(_, _, cancellation) =
+                    task {
+                        entered.SetResult()
+                        try
+                            do! Task.Delay(Timeout.Infinite, cancellation)
+                            return "{}"
+                        with :? OperationCanceledException ->
+                            cancelled.SetResult()
+                            return failwith "private service detail"
+                    } }
+        let api = broker host [|handler|]
+        let terminal = broker client [||]
+        do! host.StartAsync()
+        do! client.StartAsync()
+        let! _ = pairByCode host client
+        api.SetAllowed(client.Id, action, true)
+        let pending = terminal.InvokeAsync(host.Id, action, "{}")
+        do! entered.Task.WaitAsync(TimeSpan.FromSeconds 5.)
+        let! _ = Assert.ThrowsAsync<RpcException>(fun () -> terminal.InvokeAsync(host.Id, action, "{}") :> Task)
+        api.SetAllowed(client.Id, action, false)
+        do! cancelled.Task.WaitAsync(TimeSpan.FromSeconds 3.)
+        let! failure = Assert.ThrowsAsync<RpcException>(fun () -> pending :> Task)
+        Assert.DoesNotContain("private service detail", failure.Message)
+    }
+
+[<Fact>]
+let ``packages require a trusted publisher and monotonic signed updates`` () =
+    use dir = new TestDirectory()
+    use manager = new PackageManager(dir.Path)
+    use signer = Security.Cryptography.ECDsa.Create(Security.Cryptography.ECCurve.NamedCurves.nistP256)
+    use stranger = Security.Cryptography.ECDsa.Create(Security.Cryptography.ECCurve.NamedCurves.nistP256)
+    Directory.CreateDirectory manager.Catalog |> ignore
+    let exe = dir.File "sample"
+    File.WriteAllText(exe, "sample payload")
+    let pack name version key =
+        let path = Path.Combine(manager.Catalog, name + ".relaydo")
+        let publisher = SignedPackage.Pack("example.text", version, Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier, exe, path, key)
+        let entry = manager.Scan(false, Action<string>(fun _ -> ())) |> Array.find (fun e -> e.Path = path)
+        entry, publisher
+    let installed () = manager.Scan(true, Action<string>(fun _ -> ()))
+    let first, pin = pack "one" "1.0.0" signer
+    Assert.Throws<InvalidDataException>(fun () -> manager.Install(first, "bad")) |> ignore
+    manager.Install(first, pin)
+    Assert.Single(installed ()) |> ignore
+    let other, another = pack "other" "1.1.0" stranger
+    Assert.Throws<InvalidDataException>(fun () -> manager.Install(other, another)) |> ignore
+    let second, _ = pack "two" "1.1.0" signer
+    manager.Install(second, pin)
+    Assert.Throws<InvalidDataException>(fun () -> manager.Install(first, pin)) |> ignore
+    let corrupt, _ = pack "broken" "2.0.0" signer
+    File.AppendAllText(corrupt.Path, "changed")
+    Assert.Throws<InvalidDataException>(fun () -> manager.Install(corrupt, pin)) |> ignore
+    let active = Assert.Single(installed ())
+    Assert.Equal(Version(1,1,0), active.Package.Version)
+    manager.Uninstall active
+    Assert.Empty(installed ())
+
+[<Fact>]
+let ``streams and event rules deliver data and stop after revocation`` () =
+    task {
+        use hostDir = new TestDirectory()
+        use clientDir = new TestDirectory()
+        use host = new TestNode(hostDir.Path, "Host")
+        use client = new TestNode(clientDir.Path, "Terminal")
+        use stop = new CancellationTokenSource()
+        let service = ActionService "example.live"
+        let producerStopped = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        let mutable calls = 0
+        service.Add("count", "Count", JsonObject(), fun _ _ ->
+            Interlocked.Increment(&calls) |> ignore
+            Task.FromResult<JsonNode | null>(JsonValue.Create "triggered"))
+        service.AddStream("timer", "Tick", JsonObject(), StreamHandler(fun _ emit ct ->
+            task {
+                do! emit.Invoke(JsonValue.Create "tick")
+                try do! Task.Delay(Timeout.Infinite, ct)
+                finally producerStopped.TrySetResult() |> ignore
+            }), true)
+        service.AddStream("work", "Work", JsonObject(), StreamHandler(fun _ emit _ ->
+            task {
+                for i in 1 .. 7 do do! emit.Invoke(JsonValue.Create i)
+            }))
+        let running = service.RunAsync(hostDir.Path, freePort (), stop.Token)
+        let until = waitUntil "extension operation" (TimeSpan.FromSeconds 8.)
+        try
+            do! until (fun () -> File.Exists(hostDir.File "extensions/example.live.json") || running.IsCompleted)
+            if running.IsCompleted then do! running
+            let api = broker host (DesktopExtensions.Load(hostDir.Path, Action<string>(fun file -> failwith file)))
+            let terminal = broker client [||]
+            let engine = AutomationService(client.Node, terminal, clientDir.Path, testLoggerFactory.CreateLogger "rules")
+            do! host.StartAsync()
+            do! client.StartAsync()
+            let! _ = pairByCode host client
+            for action in api.Actions do api.SetAllowed(client.Id, action, true)
+            let! actions = terminal.ListAsync host.Id
+            let find mode = actions |> List.find (fun action -> action.Mode = mode)
+            let work = engine.Start(host.Id, find "stream", "{}")
+            do! until (fun () -> not work.IsRunning)
+            Assert.Equal(String.Join(Environment.NewLine, [1 .. 7]), work.Output)
+            let timer, count = find "events", find "call"
+            engine.Configure(host.Id, count, timer.Key, Some timer, "{}")
+            do! until (fun () -> calls = 1)
+            let subscription = engine.Find(host.Id, count.Key).Value
+            do! until (fun () -> subscription.Output.Contains "triggered")
+            api.SetAllowed(client.Id, timer, false)
+            do! until (fun () -> not subscription.IsRunning)
+            do! producerStopped.Task.WaitAsync(TimeSpan.FromSeconds 3.)
+            engine.Configure(host.Id, count, "", None, "")
+            Assert.True(engine.Rule(host.Id, count.Key).IsNone)
+            engine.Stop()
+        finally
+            stop.Cancel()
+        do! running
+    }
+
+[<Fact>]
+let ``a saved connection trigger fires once after terminal restart`` () =
+    task {
+        use hostDir = new TestDirectory()
+        use terminalDir = new TestDirectory()
+        use host = new TestNode(hostDir.Path, "Host")
+        let mutable calls = 0
+        let descriptor =
+            { Id = "demo.connect"; Title = "Connect"; Revision = String('b', 64)
+              Example = "{}"; Mode = "call"; Choices = "{}" }
+        let handler =
+            { new IExtensionAction with
+                member _.Descriptor = descriptor
+                member _.InvokeAsync(_, input, _) =
+                    Assert.Equal("42", input)
+                    Interlocked.Increment(&calls) |> ignore
+                    Task.FromResult "true" }
+        let api = broker host [|handler|]
+        let engine (client: TestNode) =
+            AutomationService(client.Node, broker client [||], terminalDir.Path, testLoggerFactory.CreateLogger "rules")
+        do! host.StartAsync()
+        let first = new TestNode(terminalDir.Path, "Terminal")
+        do! first.StartAsync()
+        let! _ = pairByCode host first
+        api.SetAllowed(first.Id, descriptor, true)
+        let initial = engine first
+        initial.Configure(host.Id, descriptor, "connected", None, "42")
+        initial.Stop()
+        do! (first :> IAsyncDisposable).DisposeAsync()
+        do! waitUntil "disconnected" (TimeSpan.FromSeconds 5.) (fun () -> host.Node.Status first.Id <> Online)
+        use next = new TestNode(terminalDir.Path, "Terminal")
+        let restored = engine next
+        do! next.StartAsync()
+        do! waitUntil "connection rule" (TimeSpan.FromSeconds 10.) (fun () -> calls > 0)
+        let run = restored.Find(host.Id, descriptor.Key).Value
+        do! waitUntil "completed" (TimeSpan.FromSeconds 5.) (fun () -> not run.IsRunning)
+        Assert.Equal("true", run.Output)
+        Assert.Equal(1, calls)
+        restored.Stop()
+    }
+
+[<Fact>]
+let ``catalog selects the current platform and rejects insecure package links`` () =
+    let feed url =
+        let text =
+            """{"api":1,"packages":[{"runtime":"other"},{"id":"demo","version":"1.0.0","runtime":"RID","url":"URL"}]}"""
+                .Replace("RID", Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier).Replace("URL", url)
+        PackageFeed.Parse(Text.Encoding.UTF8.GetBytes text)
+    let item = Assert.Single(feed "https://example.org/demo.relaydo")
+    Assert.Equal("demo", item.Id)
+    Assert.Throws<InvalidDataException>(fun () -> feed "http://example.org/demo" |> ignore) |> ignore
+    Assert.Throws<InvalidDataException>(fun () -> feed "file:///test" |> ignore) |> ignore

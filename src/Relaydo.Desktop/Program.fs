@@ -40,13 +40,35 @@ module Program =
 
     let private run argv (activation: EventWaitHandle | null) =
         let dataDirectory = dataDirOverride argv
-        let runtime = AppRuntime.Initialize(DesktopPlatform.Create(dataDirectory))
+        let platform = DesktopPlatform.Create(dataDirectory)
+        let rejected = ResizeArray<string>()
+        use packages = new PackageManager(platform.AppDataDirectory)
+        let local = DesktopExtensions.Load(platform.AppDataDirectory, Action<string>(rejected.Add))
+        let managed = packages.StartServices(Action<string>(rejected.Add))
+        let actions =
+            Array.append local managed
+            |> Array.groupBy (fun item -> item.Descriptor.Id)
+            |> Array.choose (fun (id, items) ->
+                if items.Length = 1 then Some items[0]
+                else
+                    rejected.Add id
+                    None)
+        let actions =
+            if actions.Length <= 64 then actions
+            else
+                rejected.Add "extensions (>64)"
+                Array.empty
+        let runtime = AppRuntime.Initialize(platform, actions)
+        let extensionLog = runtime.CreateLogger "Relaydo.Extensions"
+        for file in rejected do
+            Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(extensionLog, "Rejected extension manifest {File}", file)
         App.PendingLink <- pairingLink argv |> Option.toObj
         let processPath = Environment.ProcessPath |> Option.ofObj
         let mutable restartPath: string option = None
 #if WINDOWS_PORTABLE
         use http = new HttpClient()
 #endif
+        App.ConfigureDesktopWindow <- Action<_>(fun window -> PackageControls.attach window packages)
         if OperatingSystem.IsWindows() then
             let startupExecutable =
                 processPath |> Option.filter (fun path ->
@@ -54,6 +76,7 @@ module Program =
                     && String.Equals(Path.GetFileName path, "Relaydo.exe", StringComparison.OrdinalIgnoreCase))
             let startHidden = Array.contains "--startup" argv
             App.ConfigureDesktopWindow <- Action<_>(fun window ->
+                PackageControls.attach window packages
                 let close = WindowsDesktop.attach window runtime.Settings startupExecutable startHidden activation
 #if WINDOWS_PORTABLE
                 match processPath, Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>() with

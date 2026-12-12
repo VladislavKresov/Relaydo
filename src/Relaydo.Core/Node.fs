@@ -396,7 +396,11 @@ type Node
                                   CancellationToken = cts.Token }
                                 req.Payload
                         payload <- result
-                    with ex ->
+                    with
+                    | :? RpcException as rpc when rpc.Status = RpcStatus.Forbidden ->
+                        status <- RpcStatus.Forbidden
+                        error <- "Нет разрешения на это действие"
+                    | ex ->
                         log.LogWarning(ex, "RPC {Method} from {Peer} failed", req.Method, s.PeerDeviceId)
                         status <- RpcStatus.Failed
                         error <- ex.Message
@@ -437,6 +441,7 @@ type Node
                               PublicKey = s.PeerKey
                               Name = info.DeviceName
                               Platform = info.Platform
+                              ExtensionGrants = Set.empty
                               PairedAt = DateTimeOffset.Now
                               LastSeen = Some DateTimeOffset.Now
                               EndPoints = previous |> Option.map (fun p -> p.EndPoints) |> Option.defaultValue []
@@ -1428,6 +1433,7 @@ type Node
                   PublicKey = s.PeerKey
                   Name = info.DeviceName
                   Platform = info.Platform
+                  ExtensionGrants = Set.empty
                   PairedAt = DateTimeOffset.Now
                   LastSeen = Some DateTimeOffset.Now
                   EndPoints = previous |> Option.map (fun p -> p.EndPoints) |> Option.defaultValue []

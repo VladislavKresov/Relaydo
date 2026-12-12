@@ -2,6 +2,9 @@
   "solution": {
     "path": "Relaydo.slnx",
     "projects": [
+      "sdk\\Relaydo.Pack\\Relaydo.Pack.csproj",
+      "sdk\\Relaydo.Extensions\\Relaydo.Extensions.csproj",
+      "samples\\WordCount\\WordCount.csproj",
       "src\\Relaydo.Platform\\Relaydo.Platform.fsproj",
       "src\\Relaydo.Protocol\\Relaydo.Protocol.fsproj",
       "src\\Relaydo.Core\\Relaydo.Core.fsproj",

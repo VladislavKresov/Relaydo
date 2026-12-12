@@ -245,7 +245,7 @@
                         </DockPanel>
 
                         <!-- Files, shared folders of the device, permissions -->
-                        <ScrollViewer Grid.Column="1">
+                        <ScrollViewer x:Name="DeviceTools" Grid.Column="1">
                             <StackPanel Spacing="12">
                                 <Border Classes="card" IsVisible="{Binding HasFiles}">
                                     <StackPanel Spacing="8">
@@ -310,6 +310,15 @@
                                 <Border Classes="card">
                                     <StackPanel Spacing="6">
                                         <TextBlock Text="Что этому устройству можно здесь" FontWeight="SemiBold" />
+                                        <ItemsControl ItemsSource="{Binding ActionGrants}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:ActionGrantViewModel">
+                                                    <CheckBox IsChecked="{Binding Allowed, Mode=TwoWay}">
+                                                        <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                                                    </CheckBox>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
                                         <CheckBox Content="Присылать сообщения" IsVisible="{Binding HasChat}" IsChecked="{Binding AllowMessages}" />
                                         <CheckBox Content="Читать мой буфер обмена по запросу" IsVisible="{Binding HasClipboard}" IsChecked="{Binding AllowClipboard}" />
                                         <CheckBox Content="Присылать файлы" IsVisible="{Binding HasFiles}" IsChecked="{Binding AllowReceiveFiles}" />
@@ -324,6 +333,51 @@
                                         <TextBlock Text="Публикация через это устройство" FontWeight="SemiBold" />
                                         <CheckBox Content="Показывать это устройство соседям" IsChecked="{Binding ShareViaRelay}" />
                                         <TextBlock Text="Его увидят устройства, которым вы разрешили подключаться через этот компьютер." Classes="muted" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Classes="card">
+                                    <StackPanel Spacing="8">
+                                        <TextBlock Text="Действия на устройстве" FontWeight="SemiBold" />
+                                        <Button Content="Получить список" Command="{Binding RefreshActionsCommand}" IsEnabled="{Binding IsOnline}" />
+                                        <TextBlock Text="{Binding ActionStatus}" Classes="muted" TextWrapping="Wrap"
+                                                   IsVisible="{Binding ActionStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                        <ItemsControl ItemsSource="{Binding RemoteActions}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:RemoteActionViewModel">
+                                                    <StackPanel Spacing="6" Margin="0,4,0,8">
+                                                        <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                                                        <ItemsControl ItemsSource="{Binding Fields}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate x:DataType="vm:ActionFieldViewModel">
+                                                                    <StackPanel Spacing="4" Margin="0,3">
+                                                                        <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
+                                                                        <TextBox Text="{Binding Text, Mode=TwoWay}" IsVisible="{Binding Edit}" />
+                                                                        <ToggleSwitch IsChecked="{Binding Flag, Mode=TwoWay}" IsVisible="{Binding Switch}" />
+                                                                        <ComboBox ItemsSource="{Binding Options}" SelectedItem="{Binding Text, Mode=TwoWay}"
+                                                                                  IsVisible="{Binding Select}" HorizontalAlignment="Stretch" />
+                                                                    </StackPanel>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                        <TextBox IsVisible="{Binding Raw}" Text="{Binding Input, Mode=TwoWay}" AcceptsReturn="True" MaxHeight="120"
+                                                                 TextWrapping="Wrap" PlaceholderText="Параметры JSON" />
+                                                        <Button Command="{Binding InvokeCommand}" Content="{Binding StartLabel}" IsVisible="{Binding !Running}" />
+                                                        <Button Command="{Binding CancelCommand}" Content="Остановить" IsVisible="{Binding CanStop}" />
+                                                        <Expander Header="Автоматизация" HorizontalAlignment="Stretch">
+                                                            <StackPanel Spacing="6">
+                                                                <ComboBox ItemsSource="{Binding Triggers}" SelectedIndex="{Binding Index, Mode=TwoWay}" HorizontalAlignment="Stretch" />
+                                                                <Button Command="{Binding SaveCommand}" Content="Сохранить правило" />
+                                                                <TextBlock Text="{Binding Status}" TextWrapping="Wrap" />
+                                                            </StackPanel>
+                                                        </Expander>
+                                                        <ScrollViewer MaxHeight="180">
+                                                            <SelectableTextBlock Text="{Binding Output}" TextWrapping="Wrap" />
+                                                        </ScrollViewer>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
                                     </StackPanel>
                                 </Border>
 
@@ -479,6 +533,8 @@
                 <ScrollViewer>
                     <StackPanel Margin="16,8" Spacing="8">
                         <TextBlock Classes="muted" Text="Изменения вступят в силу после перезапуска Relaydo." TextWrapping="Wrap" />
+                        <SelectableTextBlock Text="{Binding ExtensionSummary}" TextWrapping="Wrap" />
+                        <StackPanel x:Name="PackageTools" />
                         <ItemsControl ItemsSource="{Binding PluginItems}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:PluginItemViewModel">

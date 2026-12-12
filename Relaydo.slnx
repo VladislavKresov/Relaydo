@@ -7,6 +7,7 @@
   </Folder>
   <Folder Name="/docs/">
     <File Path="docs/PLAN.md" />
+    <File Path="docs/EXTENSIONS.md" />
     <File Path="docs/BUILD.md" />
     <File Path="docs/PROTOCOL.md" />
   </Folder>
@@ -19,6 +20,11 @@
     <Project Path="src/Relaydo.Desktop/Relaydo.Desktop.fsproj" />
     <Project Path="src/Relaydo.Android/Relaydo.Android.csproj" />
     <Project Path="src/Relaydo.iOS/Relaydo.iOS.csproj" />
+  </Folder>
+  <Folder Name="/extensions/">
+    <Project Path="sdk/Relaydo.Pack/Relaydo.Pack.csproj" />
+    <Project Path="sdk/Relaydo.Extensions/Relaydo.Extensions.csproj" />
+    <Project Path="samples/WordCount/WordCount.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Relaydo.Core.Tests/Relaydo.Core.Tests.fsproj" />

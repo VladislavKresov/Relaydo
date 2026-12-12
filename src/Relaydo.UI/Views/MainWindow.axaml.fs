@@ -8,6 +8,11 @@ type MainWindow() as this =
 
     do AvaloniaXamlLoader.Load(this)
 
+    member _.AddPackageTools(control: Control) =
+        let view = this.FindControl<MainView>("RootView") |> nonNull
+        let tools = view.FindControl<StackPanel>("PackageTools") |> nonNull
+        tools.Children.Add(control)
+
     member _.AddDesktopTools(control: Control) =
         match this.FindControl<StackPanel>("DesktopTools") with
         | null -> invalidOp "Desktop tools placeholder was not loaded."

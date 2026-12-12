@@ -356,6 +356,7 @@ let ``paired devices use an authorized single relay when there is no direct endp
                   PublicKey = remote.Node.Identity.PublicKey
                   Name = remote.Id
                   Platform = "Test"
+                  ExtensionGrants = Set.empty
                   PairedAt = DateTimeOffset.UtcNow
                   LastSeen = None
                   EndPoints = []

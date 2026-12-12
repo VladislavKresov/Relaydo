@@ -3,6 +3,7 @@ namespace Relaydo.Views
 open System
 open System.Collections.Generic
 open System.IO
+open System.Threading
 open System.Threading.Tasks
 open Avalonia.Controls
 open Avalonia.Input
@@ -18,6 +19,8 @@ type internal ClipboardAdapter
     (top: TopLevel, cache: string, readClipboard: unit -> Task<IAsyncDataTransfer | null>, writeClipboard: IAsyncDataTransfer -> Task) =
     let html = DataFormat.CreateBytesPlatformFormat("HTML Format")
     let richText = DataFormat.CreateBytesPlatformFormat("Rich Text Format")
+    let filesCache = ClipboardFileCache cache
+    let operations = new SemaphoreSlim(1)
 
     let readImage (data: IAsyncDataTransfer) : Task<Bitmap option> =
         task {
@@ -96,10 +99,11 @@ type internal ClipboardAdapter
             for root in roots do
                 if not (paths.ContainsKey root) then raise (InvalidDataException "В снимке отсутствует верхняя папка")
             Directory.CreateDirectory cache |> ignore
-            for previous in Directory.EnumerateDirectories cache do
-                let info = DirectoryInfo previous
-                if not (info.Attributes.HasFlag(FileAttributes.ReparsePoint)) && info.CreationTimeUtc < DateTime.UtcNow.AddDays(-7.) then
-                    try info.Delete(true) with :? IOException | :? UnauthorizedAccessException -> ()
+            if not (OperatingSystem.IsWindows()) then
+                for previous in Directory.EnumerateDirectories cache do
+                    let info = DirectoryInfo previous
+                    if not (info.Attributes.HasFlag(FileAttributes.ReparsePoint)) && info.CreationTimeUtc < DateTime.UtcNow.AddDays(-7.) then
+                        try info.Delete(true) with :? IOException | :? UnauthorizedAccessException -> ()
             let dir = Path.Combine(cache, Guid.NewGuid().ToString("N"))
             Directory.CreateDirectory dir |> ignore
             try
@@ -160,48 +164,93 @@ type internal ClipboardAdapter
                 return List.ofSeq parts, paths
         }
 
+    let observeFilePaths () =
+        task {
+            try
+                let! data = readClipboard ()
+                match data with
+                | null -> return Some []
+                | value ->
+                    use data = value
+                    if not (data.Formats |> Seq.contains DataFormat.File) then return Some []
+                    else
+                        let! files = data.TryGetFilesAsync()
+                        match files with
+                        | null -> return None
+                        | items ->
+                            let paths =
+                                items
+                                |> Array.choose (fun item ->
+                                    item.TryGetLocalPath()
+                                    |> Option.ofObj
+                                    |> Option.filter Path.IsPathFullyQualified)
+                            return if paths.Length = items.Length && paths.Length > 0 then Some (List.ofArray paths) else None
+            with _ -> return None
+        }
+
+    member _.PruneAsync() =
+        task {
+            if operations.Wait(0) then
+                try
+                    if Directory.Exists cache then
+                        let! paths = observeFilePaths ()
+                        try
+                            do! Task.Run(fun () -> filesCache.Prune(paths, Environment.TickCount64))
+                        with :? ArgumentException | :? IOException | :? UnauthorizedAccessException -> ()
+                finally
+                    operations.Release() |> ignore
+        }
+
     interface IClipboardAdapter with
         member _.ReadAsync() =
             task {
-                let! parts, paths =
-                    Dispatcher.UIThread.InvokeAsync<ClipboardPart list * string list>(Func<Task<ClipboardPart list * string list>>(readFormats))
-                let budget = ClipboardSnapshot.MaxBytes - (parts |> List.sumBy (fun part -> part.Bytes.Length))
-                if budget < 0 then invalidOp "Снимок буфера обмена превышает 32 МиБ"
-                let! files = Task.Run(fun () -> readFiles budget paths)
-                return parts @ files
+                do! operations.WaitAsync()
+                try
+                    let! parts, paths =
+                        Dispatcher.UIThread.InvokeAsync<ClipboardPart list * string list>(Func<Task<ClipboardPart list * string list>>(readFormats))
+                    let budget = ClipboardSnapshot.MaxBytes - (parts |> List.sumBy (fun part -> part.Bytes.Length))
+                    if budget < 0 then invalidOp "Снимок буфера обмена превышает 32 МиБ"
+                    let! files = Task.Run(fun () -> readFiles budget paths)
+                    return parts @ files
+                finally
+                    operations.Release() |> ignore
             }
 
         member _.WriteAsync(parts) =
             task {
-                let! files = Task.Run(fun () -> materialize parts)
-                do! Dispatcher.UIThread.InvokeAsync(Func<Task>(fun () ->
-                    task {
-                        let data = new DataTransfer()
-                        let content = DataTransferItem()
-                        for part in parts do
-                            match part.Kind with
-                            | ClipboardKind.Text -> content.SetText(ClipboardSnapshot.Utf8.GetString part.Bytes)
-                            | ClipboardKind.Html -> content.Set(html, part.Bytes)
-                            | ClipboardKind.RichText -> content.Set(richText, part.Bytes)
-                            | ClipboardKind.Png -> content.SetBitmap(ClipboardImages.loadPng part.Bytes)
-                            | _ -> ()
-                        if OperatingSystem.IsWindows() && not files.IsEmpty then
-                            let copyEffect = DataFormat.CreateBytesPlatformFormat("Preferred DropEffect")
-                            content.Set(copyEffect, [| 1uy; 0uy; 0uy; 0uy |])
-                        if content.Formats.Count > 0 then data.Add content
-                        for path, isFolder in files do
-                            let! item =
-                                task {
-                                    if isFolder then
-                                        let! folder = top.StorageProvider.TryGetFolderFromPathAsync(path)
-                                        return folder :> IStorageItem | null
-                                    else
-                                        let! file = top.StorageProvider.TryGetFileFromPathAsync(path)
-                                        return file :> IStorageItem | null
-                                }
-                            match item with
-                            | null -> raise (IOException "Не удалось подготовить локальный файл для буфера")
-                            | item -> data.Add(DataTransferItem.CreateFile item)
-                        do! writeClipboard data
-                    }))
+                do! operations.WaitAsync()
+                try
+                    let! files = Task.Run(fun () -> materialize parts)
+                    do! Dispatcher.UIThread.InvokeAsync(Func<Task>(fun () ->
+                        task {
+                            let data = new DataTransfer()
+                            let content = DataTransferItem()
+                            for part in parts do
+                                match part.Kind with
+                                | ClipboardKind.Text -> content.SetText(ClipboardSnapshot.Utf8.GetString part.Bytes)
+                                | ClipboardKind.Html -> content.Set(html, part.Bytes)
+                                | ClipboardKind.RichText -> content.Set(richText, part.Bytes)
+                                | ClipboardKind.Png -> content.SetBitmap(ClipboardImages.loadPng part.Bytes)
+                                | _ -> ()
+                            if OperatingSystem.IsWindows() && not files.IsEmpty then
+                                let copyEffect = DataFormat.CreateBytesPlatformFormat("Preferred DropEffect")
+                                content.Set(copyEffect, [| 1uy; 0uy; 0uy; 0uy |])
+                            if content.Formats.Count > 0 then data.Add content
+                            for path, isFolder in files do
+                                let! item =
+                                    task {
+                                        if isFolder then
+                                            let! folder = top.StorageProvider.TryGetFolderFromPathAsync(path)
+                                            return folder :> IStorageItem | null
+                                        else
+                                            let! file = top.StorageProvider.TryGetFileFromPathAsync(path)
+                                            return file :> IStorageItem | null
+                                    }
+                                match item with
+                                | null -> raise (IOException "Не удалось подготовить локальный файл для буфера")
+                                | item -> data.Add(DataTransferItem.CreateFile item)
+                            do! writeClipboard data
+                        }))
+                finally
+                    operations.Release() |> ignore
             }

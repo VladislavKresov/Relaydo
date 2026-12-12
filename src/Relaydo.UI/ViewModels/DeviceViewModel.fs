@@ -2,6 +2,8 @@ namespace Relaydo.ViewModels
 
 open System
 open System.Collections.ObjectModel
+open System.Text.Json.Nodes
+open System.Text.Json
 open System.Threading.Tasks
 open CommunityToolkit.Mvvm.Input
 open Relaydo.Core
@@ -46,6 +48,120 @@ type RemoteEntryViewModel(entry: DirEntry, openDir: string -> unit, download: st
     member _.OpenCommand = openCommand
     member _.DownloadCommand = downloadCommand
 
+type ActionGrantViewModel(runtime: AppRuntime, deviceId: string, action: ExtensionAction, report: string -> unit) as this =
+    inherit ViewModelBase()
+
+    member _.Label = $"{action.Id} · {action.Title}"
+    member _.Refresh() = this.Notify(nameof this.Allowed)
+    member _.Allowed
+        with get () =
+            runtime.Peers.TryFind deviceId
+            |> Option.exists (fun peer -> peer.ExtensionGrants.Contains action.Key)
+        and set value =
+            try runtime.Extensions.SetAllowed(deviceId, action, value)
+            with ex -> report ex.Message
+            this.Notify(nameof this.Allowed)
+
+type ActionFieldViewModel(name: string, value: JsonNode, options: string list) =
+    inherit ViewModelBase()
+    let kind = value.GetValueKind()
+    let mutable text = if kind = JsonValueKind.String then value.ToString() else value.ToJsonString()
+    let mutable flag = kind = JsonValueKind.True
+    member _.Name = name
+    member _.Options = options
+    member _.Switch = kind = JsonValueKind.True || kind = JsonValueKind.False
+    member this.Select = not this.Switch && not options.IsEmpty
+    member this.Edit = not this.Switch && not this.Select
+    member this.Text
+        with get () = text
+        and set v = if not (obj.ReferenceEquals(v, null)) then this.SetProperty(&text, v) |> ignore
+    member this.Flag
+        with get () = flag
+        and set v = this.SetProperty(&flag, v) |> ignore
+    member this.Value() : JsonNode =
+        if this.Switch then JsonValue.Create flag
+        elif kind = JsonValueKind.Number then
+            match JsonNode.Parse text with
+            | NonNull number when number.GetValueKind() = JsonValueKind.Number -> number
+            | _ -> invalidOp $"Введите число для {name}"
+        else nonNull (JsonValue.Create text) :> JsonNode
+
+type RemoteActionViewModel(service: AutomationService, deviceId: string, action: ExtensionAction, actions: ExtensionAction list) as this =
+    inherit ViewModelBase()
+    let rule = service.Rule(deviceId, action.Key)
+    let mutable input = rule |> Option.map snd |> Option.defaultValue action.Example
+    let mutable output = ""
+    let mutable running = false
+    let sources = actions |> List.filter (fun a -> action.Mode = "call" && a.Mode = "events")
+    let triggers = [ "Вручную"; "При подключении" ] @ (sources |> List.map (fun a -> "Событие · " + a.Id))
+    let mutable index =
+        match rule with
+        | Some("connected", _) -> 1
+        | Some(key, _) -> sources |> List.tryFindIndex (fun a -> a.Key = key) |> Option.map ((+) 2) |> Option.defaultValue 0
+        | _ -> 0
+    let mutable status = if rule.IsSome then "Правило сохранено" else ""
+    let fields =
+        match JsonNode.Parse input, JsonNode.Parse action.Choices with
+        | (:? JsonObject as values), (:? JsonObject as choices)
+            when values.Count <= 32 && values |> Seq.forall (fun kv -> kv.Value :? JsonValue) ->
+            Some [ for pair in values do
+                       let options =
+                           match choices[pair.Key] with
+                           | :? JsonArray as opts -> opts |> Seq.choose (fun v -> Option.ofObj v |> Option.map string) |> Seq.toList
+                           | _ -> []
+                       yield ActionFieldViewModel(pair.Key, nonNull pair.Value, options) ]
+        | _ -> None
+    let parameters () =
+        match fields with
+        | None -> input
+        | Some items ->
+            let result = JsonObject()
+            for field in items do result[field.Name] <- field.Value()
+            result.ToJsonString()
+    let invoke = RelayCommand(fun () ->
+        try
+            service.Start(deviceId, action, parameters ()) |> ignore
+            this.Refresh()
+        with ex -> this.Output <- ex.Message)
+    let cancel = RelayCommand(fun () -> service.Find(deviceId, action.Key) |> Option.iter (fun run -> run.Cancel()))
+    let save = RelayCommand(fun () ->
+        try
+            let source = if index >= 2 then Some sources[index - 2] else None
+            let key = if index = 1 then "connected" else source |> Option.map (fun a -> a.Key) |> Option.defaultValue ""
+            service.Configure(deviceId, action, key, source, if index <= 0 then "" else parameters ())
+            this.Status <- if key = "" then "Правило удалено" else "Правило сохранено"
+        with ex -> this.Status <- ex.Message)
+
+    member _.Label = $"{action.Id} · {action.Title}"
+    member _.StartLabel = if action.Mode = "events" then "Подписаться" else "Выполнить"
+    member _.Fields = fields |> Option.defaultValue []
+    member _.Raw = fields.IsNone
+    member _.Triggers = triggers
+    member _.Index
+        with get () = index
+        and set value = this.SetProperty(&index, value) |> ignore
+    member _.Input
+        with get () = input
+        and set value = this.SetProperty(&input, value) |> ignore
+    member _.Output
+        with get () = output
+        and set value = this.SetProperty(&output, value) |> ignore
+    member _.Status
+        with get () = status
+        and set value = this.SetProperty(&status, value) |> ignore
+    member _.Running = running
+    member _.CanStop = running && (action.Mode <> "call" || index >= 2)
+    member _.InvokeCommand = invoke
+    member _.CancelCommand = cancel
+    member _.SaveCommand = save
+    member _.Refresh() =
+        service.Find(deviceId, action.Key) |> Option.iter (fun run ->
+            this.Output <- run.Output
+            if running <> run.IsRunning then
+                running <- run.IsRunning
+                this.Notify(nameof this.Running)
+                this.Notify(nameof this.CanStop))
+
 /// The page of one paired device: permissions, chat, sending files, its shared folders.
 type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServices | null, report: string -> unit) as this =
     inherit ViewModelBase()
@@ -71,6 +187,22 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     let mutable clipboardPreview = ""
     let mutable clipboardImage: Avalonia.Media.Imaging.Bitmap | null = null
     let clipboardPaths = ObservableCollection<string>()
+
+    let grants = runtime.Extensions.Actions |> List.map (fun action -> ActionGrantViewModel(runtime, deviceId, action, report))
+    let remoteActions = ObservableCollection<RemoteActionViewModel>()
+    let mutable actionStatus = ""
+    let refreshActions =
+        AsyncRelayCommand(fun () ->
+            task {
+                remoteActions.Clear()
+                this.ActionStatus <- "Загрузка…"
+                try
+                    let! actions = runtime.Extensions.ListAsync deviceId
+                    for action in actions do
+                        remoteActions.Add(RemoteActionViewModel(runtime.Automations, deviceId, action, actions))
+                    this.ActionStatus <- if actions.IsEmpty then "Нет разрешённых действий" else ""
+                with ex -> this.ActionStatus <- ex.Message
+            } :> Task)
 
     let peer () = node.Peers.TryFind deviceId
     let permissions () = peer () |> Option.map (fun p -> p.Permissions) |> Option.defaultValue Permission.None
@@ -306,6 +438,12 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
         | Revoked -> "удалило сопряжение"
 
     member _.HasChat = chat.IsSome
+    member _.ActionGrants = grants
+    member _.RemoteActions = remoteActions
+    member _.RefreshActionsCommand = refreshActions
+    member _.ActionStatus
+        with get () = actionStatus
+        and set value = this.SetProperty(&actionStatus, value) |> ignore
     member _.HasClipboard = clipboard.IsSome
     member _.HasFiles = transfers.IsSome
     member _.HasSharedFolders = runtime.SharedFolders.IsSome
@@ -440,6 +578,8 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
         this.Notify(nameof this.StatusText)
         this.Notify(nameof this.IsOnline)
         this.Notify(nameof this.Name)
+        for grant in grants do grant.Refresh()
+        for remote in remoteActions do remote.Refresh()
         this.Notify(nameof this.AllowMessages)
         this.Notify(nameof this.AllowClipboard)
         this.Notify(nameof this.AllowReceiveFiles)

@@ -18,10 +18,12 @@
     <Compile Include="NodeTests.fs" />
     <Compile Include="ChatTests.fs" />
     <Compile Include="ClipboardTests.fs" />
+    <Compile Include="ExtensionTests.fs" />
     <Compile Include="FileTransferTests.fs" />
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../../sdk/Relaydo.Extensions/Relaydo.Extensions.csproj" />
     <ProjectReference Include="..\..\src\Relaydo.Core\Relaydo.Core.fsproj" />
     <ProjectReference Include="..\..\src\Relaydo.Platform.Desktop\Relaydo.Platform.Desktop.csproj" />
   </ItemGroup>

@@ -21,9 +21,13 @@
     <Compile Include="Node.fs" />
     <Compile Include="Chat.fs" />
     <Compile Include="Clipboard.fs" />
+    <Compile Include="ClipboardFileCache.fs" />
     <Compile Include="SharedFolders.fs" />
     <Compile Include="FileTransfers.fs" />
     <Compile Include="Plugins.fs" />
+    <Compile Include="BuiltInPlugins.fs" />
+    <Compile Include="Extensions.fs" />
+    <Compile Include="Automations.fs" />
     <Compile Include="AppRuntime.fs" />
   </ItemGroup>
 

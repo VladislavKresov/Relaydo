@@ -19,6 +19,7 @@ dotnet test Relaydo.Desktop.slnf -c Release
 dotnet run --project src/Relaydo.Desktop
 ```
 
+- [Relaydo API v1, extension SDK and example](docs/EXTENSIONS.md)
 - [Project layout, local builds, and network tests](docs/BUILD.md)
 - [Release process and platform support](docs/RELEASING.md)
 - [Network protocol](docs/PROTOCOL.md)

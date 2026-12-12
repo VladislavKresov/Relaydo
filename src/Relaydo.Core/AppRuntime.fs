@@ -17,8 +17,10 @@ type AppRuntime
         peers: PeerStore,
         node: Node,
         plugins: PluginHost,
+        extensions: ExtensionService,
         logDirectory: string
     ) =
+    let automations = AutomationService(node, extensions, platform.AppDataDirectory, loggerFactory.CreateLogger "Relaydo.Automations")
     static let mutable current: AppRuntime | null = null
     let mutable nodeStart: Threading.Tasks.Task | null = null
 
@@ -30,6 +32,8 @@ type AppRuntime
     member _.Peers = peers
     /// This device on the network. Started by StartNodeAsync.
     member _.Node = node
+    member _.Automations = automations
+    member _.Extensions = extensions
     member _.Plugins = plugins
     member _.Chat = plugins.TryGet<ChatService>("chat")
     member _.Clipboard = plugins.TryGet<ClipboardService>("clipboard")
@@ -54,7 +58,9 @@ type AppRuntime
 
     member _.CreateLogger(category: string) = loggerFactory.CreateLogger category
 
-    member _.ShutdownAsync() = plugins.StopAsync()
+    member _.ShutdownAsync() =
+        automations.Stop()
+        plugins.StopAsync()
 
     member _.DeviceName =
         settings.GetString(SettingKeys.DeviceName, platform.DefaultDeviceName)
@@ -65,6 +71,9 @@ type AppRuntime
     /// Builds logging, settings and the device identity. Safe to call once per process;
     /// later calls return the existing runtime.
     static member Initialize(platform: PlatformServices) : AppRuntime =
+        AppRuntime.Initialize(platform, Array.empty<IExtensionAction>)
+
+    static member Initialize(platform: PlatformServices, actions: IExtensionAction[]) : AppRuntime =
         match current with
         | null ->
             let dataDir = platform.AppDataDirectory
@@ -118,42 +127,11 @@ type AppRuntime
                 | Some dir when not (String.IsNullOrWhiteSpace dir) -> dir
                 | _ -> platform.DownloadsDirectory
 
-            let plugin id name description required dependencies activate =
-                { Metadata =
-                    { Id = id
-                      Name = name
-                      Description = description
-                      Required = required
-                      Dependencies = dependencies }
-                  Activate = activate }
-
-            let running service stop = { Service = nonNull (box service); Stop = stop }
-            let noStop () = Threading.Tasks.Task.CompletedTask
-            let getNode get = get "devices" |> unbox<Node>
-            let definitions =
-                [ plugin "devices" "Устройства" "Обнаружение, сопряжение и подключение устройств." true [] (fun _ ->
-                      let node = new Node(identity, deviceName, platform.PlatformName, peers, factory, options)
-                      running node (fun () -> node.DisposeAsync().AsTask()))
-                  plugin "chat" "Чат" "Сообщения, история и доставка после переподключения." false [ "devices" ] (fun get ->
-                      running (ChatService(getNode get, Path.Combine(dataDir, "chat"), factory)) noStop)
-                  if OperatingSystem.IsWindows() then
-                      plugin "clipboard" "Буфер обмена" "Чтение буфера разрешённого устройства и копирование по кнопке." false [ "devices" ] (fun get ->
-                          running (ClipboardService(getNode get)) noStop)
-                  plugin "files" "Передача файлов" "Отправка файлов и папок, очередь и докачка." false [ "devices" ] (fun get ->
-                      let transfers = TransferService(getNode get, None, dataDir, receiveDir, factory)
-                      running transfers transfers.StopAsync)
-                  plugin "shared-folders" "Общие папки" "Просмотр, скачивание и загрузка в общие папки." false [ "files" ] (fun get ->
-                      let store = SharedFolderStore(Path.Combine(dataDir, "shared-folders.json"))
-                      let transfers = get "files" |> unbox<TransferService>
-                      transfers.EnableSharedFolders store
-                      running store noStop)
-                  plugin "relay" "Ретрансляция" "Подключение через одно доверенное устройство." false [ "devices" ] (fun get ->
-                      (getNode get).EnableRelay()
-                      running true noStop) ]
-
-            let plugins = PluginHost(settings, definitions, log)
+            let plugins =
+                BuiltInPlugins.start settings factory log identity deviceName platform.PlatformName peers options dataDir receiveDir
             let node = plugins.TryGet<Node>("devices").Value
-            let runtime = new AppRuntime(platform, factory, settings, identity, peers, node, plugins, logDir)
+            let extensions = ExtensionService(node, actions, factory.CreateLogger "Relaydo.Extensions")
+            let runtime = new AppRuntime(platform, factory, settings, identity, peers, node, plugins, extensions, logDir)
             current <- runtime
             runtime
         | existing -> existing
