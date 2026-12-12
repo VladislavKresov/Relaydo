@@ -90,3 +90,38 @@ let ``an asset hosted outside the repository is rejected`` () =
             WindowsUpdates(http, Version(0, 0, 9)).CheckAsync(CancellationToken.None) :> Task)
         ()
     }
+
+[<Fact>]
+let ``the opt-in channel picks the newest compatible published version by precedence`` () =
+    task {
+        let asset tag draft prerelease =
+            let name = $"Relaydo-{tag}-win-x64.zip"
+            let download = $"https://github.com/VladislavKresov/Relaydo/releases/download/v{tag}/{name}"
+            let digest = String('a', 64)
+            $$"""{"tag_name":"v{{tag}}","draft":{{draft}},"prerelease":{{prerelease}},"assets":[{"name":"{{name}}","size":1000,"digest":"sha256:{{digest}}","browser_download_url":"{{download}}"}]}"""
+        let stable = asset "0.2.0" "false" "false"
+        let releases =
+            [ asset "0.3.0-rc.2" "false" "true"
+              asset "0.3.0-rc.10" "false" "true"
+              asset "0.3.0-beta.30" "false" "true"
+              asset "0.4.0-rc.1" "true" "true"
+              stable ]
+        use http = new HttpClient(
+            { new HttpMessageHandler() with
+                override _.SendAsync(request, _) =
+                    let url = string request.RequestUri
+                    let body =
+                        if url.EndsWith("/releases/latest") then stable
+                        elif url.EndsWith("/releases?per_page=100&page=1") then "[" + String.concat "," releases + "]"
+                        else failwith "Unexpected release endpoint."
+                    Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK, Content = new StringContent(body))) })
+        let updater = WindowsUpdates(http, "0.1.1")
+        let! regular = updater.CheckAsync(CancellationToken.None)
+        Assert.Equal("0.2.0", (Option.ofObj regular |> Option.get).Version)
+        let! preview = updater.CheckAsync(true, CancellationToken.None)
+        Assert.Equal("0.3.0-rc.10", (Option.ofObj preview |> Option.get).Version)
+        let! noDowngrade = WindowsUpdates(http, "0.3.0-rc.10+commit").CheckAsync(true, CancellationToken.None)
+        Assert.Null noDowngrade
+        let! promotion = WindowsUpdates(http, "0.2.0-rc.10").CheckAsync(CancellationToken.None)
+        Assert.Equal("0.2.0", (Option.ofObj promotion |> Option.get).Version)
+    }

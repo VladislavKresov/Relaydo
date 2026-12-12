@@ -19,6 +19,9 @@ module SettingKeys =
     [<Literal>]
     let CloseToTray = "desktop.closeToTray"
 
+    [<Literal>]
+    let IncludePrereleases = "desktop.includePrereleases"
+
     /// Folder for received files; empty: PlatformServices.DownloadsDirectory.
     [<Literal>]
     let ReceiveDirectory = "files.receiveDirectory"

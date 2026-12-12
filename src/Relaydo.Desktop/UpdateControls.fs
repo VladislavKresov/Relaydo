@@ -5,29 +5,48 @@ open System.Threading
 open Avalonia
 open Avalonia.Controls
 open Avalonia.Layout
+open Relaydo.Core
 open Relaydo.Platform.Desktop.Windows
 open Relaydo.Views
 
 module UpdateControls =
-    let attach (window: MainWindow) (updater: WindowsUpdates) executable currentVersion onInstalled =
+    let attach (window: MainWindow) (updater: WindowsUpdates) executable (settings: SettingsStore) onInstalled =
         let check = Button(Content = "Check for updates")
         let download = Button(IsVisible = false)
         Automation.AutomationProperties.SetName(download, "Download and restart")
+        let currentVersion = updater.CurrentVersion
+        let prereleases = CheckBox(Content = "Получать предрелизы", IsChecked = Nullable(settings.GetBool(SettingKeys.IncludePrereleases, false)))
         let status = TextBlock(Text = $"Version {currentVersion}", VerticalAlignment = VerticalAlignment.Center)
         let bar = WrapPanel(Margin = Thickness(12, 4), ItemSpacing = 8, LineSpacing = 4)
         bar.Children.Add(check)
         bar.Children.Add(download)
+        bar.Children.Add(prereleases)
         bar.Children.Add(status)
         window.AddDesktopTools(bar)
 
         let mutable available: WindowsUpdate option = None
         let mutable installInProgress = false
         let mutable closing = false
+        let mutable restoring = false
+
+        prereleases.IsCheckedChanged.Add(fun _ ->
+            if not restoring then
+                available <- None
+                download.IsVisible <- false
+                status.Text <- $"Version {currentVersion}"
+                let previous = settings.GetBool(SettingKeys.IncludePrereleases, false)
+                try settings.SetBool(SettingKeys.IncludePrereleases, prereleases.IsChecked.GetValueOrDefault())
+                with ex ->
+                    restoring <- true
+                    prereleases.IsChecked <- Nullable previous
+                    restoring <- false
+                    status.Text <- ex.Message)
 
         let run (operation: CancellationToken -> Threading.Tasks.Task<unit>) =
             task {
                 check.IsEnabled <- false
                 download.IsEnabled <- false
+                prereleases.IsEnabled <- false
                 use timeout = new CancellationTokenSource(TimeSpan.FromMinutes 5.0)
                 try
                     try
@@ -41,6 +60,7 @@ module UpdateControls =
                     if not closing then
                         check.IsEnabled <- true
                         download.IsEnabled <- true
+                        prereleases.IsEnabled <- true
             }
             |> ignore
 
@@ -53,7 +73,7 @@ module UpdateControls =
             status.Text <- "Checking GitHub Releases…"
             run (fun cancellationToken ->
                 task {
-                    let! update = updater.CheckAsync(cancellationToken)
+                        let! update = updater.CheckAsync(prereleases.IsChecked.GetValueOrDefault(), cancellationToken)
                     if not closing then
                         match Option.ofObj update with
                         | None -> status.Text <- "Relaydo is up to date."

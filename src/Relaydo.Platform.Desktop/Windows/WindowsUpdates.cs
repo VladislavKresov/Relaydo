@@ -11,36 +11,111 @@ using System.Threading.Tasks;
 
 namespace Relaydo.Platform.Desktop.Windows;
 
-public sealed record WindowsUpdate(Version Version, Uri DownloadUri, long Size, string Digest);
+public sealed record WindowsUpdate(string Version, Uri DownloadUri, long Size, string Digest);
 
-public sealed class WindowsUpdates(HttpClient http, Version currentVersion)
+public sealed class WindowsUpdates
 {
     private const string Repository = "VladislavKresov/Relaydo";
     private const long MaxPackageSize = 256 * 1024 * 1024;
+    private readonly HttpClient http;
+    private readonly (Version Core, int Stage, int Number) currentVersion;
+    public string CurrentVersion { get; }
 
-    public async Task<WindowsUpdate?> CheckAsync(CancellationToken cancellationToken)
+    public WindowsUpdates(HttpClient http, Version currentVersion) : this(http, currentVersion.ToString(3)) { }
+
+    public WindowsUpdates(HttpClient http, string currentVersion)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get,
-            $"https://api.github.com/repos/{Repository}/releases/latest");
-        request.Headers.UserAgent.ParseAdd($"Relaydo/{currentVersion}");
-        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        this.http = http;
+        CurrentVersion = currentVersion.Split('+', 2)[0];
+        if (!TryParseVersion(CurrentVersion, out this.currentVersion))
+            throw new ArgumentException("Unsupported Relaydo version.", nameof(currentVersion));
+    }
 
-        using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        if (response.StatusCode == HttpStatusCode.NotFound)
-            return null;
+    private static bool TryParseVersion(string version, out (Version Core, int Stage, int Number) result)
+    {
+        result = default;
+        var parts = version.Split('-', 2);
+        if (!Version.TryParse(parts[0], out var core) || core.Build < 0 ||
+            core.Revision >= 0 || core.ToString() != parts[0])
+            return false;
 
-        response.EnsureSuccessStatusCode();
-        await using var body = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        using var json = await JsonDocument.ParseAsync(body, cancellationToken: cancellationToken).ConfigureAwait(false);
-        var release = json.RootElement;
-        var tag = release.GetProperty("tag_name").GetString();
-        if (tag is null || !tag.StartsWith('v') || !Version.TryParse(tag[1..], out var version) ||
-            version.Build < 0 || version.Revision >= 0 || tag != $"v{version}")
-            throw new InvalidDataException("Invalid Relaydo release version.");
+        if (parts.Length == 1)
+        {
+            result = (core, 3, 0);
+            return true;
+        }
 
-        if (version <= currentVersion)
-            return null;
+        var suffix = parts[1].Split('.', 2);
+        var stage = suffix[0] switch { "alpha" => 0, "beta" => 1, "rc" => 2, _ => -1 };
+        if (stage < 0 || suffix.Length != 2 || !int.TryParse(suffix[1], out var number) ||
+            number < 0 || number.ToString(System.Globalization.CultureInfo.InvariantCulture) != suffix[1])
+            return false;
 
+        result = (core, stage, number);
+        return true;
+    }
+
+    public Task<WindowsUpdate?> CheckAsync(CancellationToken cancellationToken) =>
+        CheckAsync(includePrereleases: false, cancellationToken);
+
+    public async Task<WindowsUpdate?> CheckAsync(bool includePrereleases, CancellationToken cancellationToken)
+    {
+        WindowsUpdate? best = null;
+        var bestVersion = currentVersion;
+        const int pageSize = 100;
+        for (var page = 1; ; page++)
+        {
+            var endpoint = includePrereleases ? $"releases?per_page={pageSize}&page={page}" : "releases/latest";
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Repository}/{endpoint}");
+            request.Headers.UserAgent.ParseAdd($"Relaydo/{CurrentVersion}");
+            request.Headers.Accept.ParseAdd("application/vnd.github+json");
+
+            using var response = await http.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.NotFound && !includePrereleases)
+                return null;
+
+            response.EnsureSuccessStatusCode();
+            await using var body = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using var json = await JsonDocument.ParseAsync(body, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (!includePrereleases)
+            {
+                Consider(json.RootElement);
+                return best;
+            }
+
+            foreach (var release in json.RootElement.EnumerateArray())
+                Consider(release);
+            if (json.RootElement.GetArrayLength() < pageSize)
+                return best;
+        }
+
+        void Consider(JsonElement release)
+        {
+            if (release.TryGetProperty("draft", out var draft) && draft.GetBoolean())
+                return;
+            var tag = release.GetProperty("tag_name").GetString();
+            if (tag is null || !tag.StartsWith('v') || !TryParseVersion(tag[1..], out var version) ||
+                (!includePrereleases && (version.Stage != 3 ||
+                    (release.TryGetProperty("prerelease", out var prerelease) && prerelease.GetBoolean()))) ||
+                version.CompareTo(bestVersion) <= 0)
+                return;
+
+            var package = ReadPackage(release, tag);
+            if (package is null)
+            {
+                if (!includePrereleases)
+                    throw new InvalidDataException("The release does not contain a Windows x64 package.");
+                return;
+            }
+
+            best = package;
+            bestVersion = version;
+        }
+    }
+
+    private static WindowsUpdate? ReadPackage(JsonElement release, string tag)
+    {
+        var version = tag[1..];
         var assetName = $"Relaydo-{version}-win-x64.zip";
         var expectedUrl = $"https://github.com/{Repository}/releases/download/{tag}/{assetName}";
         foreach (var asset in release.GetProperty("assets").EnumerateArray())
@@ -59,7 +134,7 @@ public sealed class WindowsUpdates(HttpClient http, Version currentVersion)
             return new WindowsUpdate(version, new Uri(expectedUrl), size, digest[7..]);
         }
 
-        throw new InvalidDataException("The release does not contain a Windows x64 package.");
+        return null;
     }
 
     public async Task InstallAsync(WindowsUpdate update, string executable, CancellationToken cancellationToken)

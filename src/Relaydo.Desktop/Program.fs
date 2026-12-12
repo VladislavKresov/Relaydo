@@ -56,11 +56,10 @@ module Program =
             App.ConfigureDesktopWindow <- Action<_>(fun window ->
                 let close = WindowsDesktop.attach window runtime.Settings startupExecutable startHidden activation
 #if WINDOWS_PORTABLE
-                match processPath, Assembly.GetExecutingAssembly().GetName().Version with
-                | Some path, NonNull assemblyVersion ->
-                    let version = Version(assemblyVersion.Major, assemblyVersion.Minor, assemblyVersion.Build)
-                    let updater = WindowsUpdates(http, version)
-                    UpdateControls.attach window updater path version (fun () -> restartPath <- Some path; close ())
+                match processPath, Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>() with
+                | Some path, NonNull metadata ->
+                    let updater = WindowsUpdates(http, metadata.InformationalVersion)
+                    UpdateControls.attach window updater path runtime.Settings (fun () -> restartPath <- Some path; close ())
                 | _ -> ()
 #else
                 close |> ignore
