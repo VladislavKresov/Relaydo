@@ -15,7 +15,8 @@ open Relaydo.Platform
 open Relaydo.ViewModels
 
 /// Pickers, launcher and notifications of the window the view lives in.
-type internal TopLevelServices(top: TopLevel, notifications: WindowNotificationManager) =
+type internal TopLevelServices(top: TopLevel, notifications: WindowNotificationManager, documents: DockPanel) =
+    let report message = notifications.Show(Notification("Relaydo", message, NotificationType.Error))
     static let localPaths (items: IStorageItem seq) =
         items |> Seq.choose (fun i -> i.TryGetLocalPath() |> Option.ofObj) |> List.ofSeq
 
@@ -23,18 +24,25 @@ type internal TopLevelServices(top: TopLevel, notifications: WindowNotificationM
         member _.PickFilesAsync(title) =
             task {
                 let! files = top.StorageProvider.OpenFilePickerAsync(FilePickerOpenOptions(Title = title, AllowMultiple = true))
-                return localPaths (files |> Seq.cast<IStorageItem>)
+                if OperatingSystem.IsAndroid() then
+                    return! MobileDocuments.pick (files |> Seq.cast<IStorageItem> |> List.ofSeq) false report
+                else return localPaths (files |> Seq.cast<IStorageItem>)
             }
 
-        member _.PickFolderAsync(title) =
+        member _.PickFolderAsync(title, share) =
             task {
                 let! folders = top.StorageProvider.OpenFolderPickerAsync(FolderPickerOpenOptions(Title = title, AllowMultiple = false))
-                return localPaths (folders |> Seq.cast<IStorageItem>) |> List.tryHead
+                if OperatingSystem.IsAndroid() then
+                    let! paths = MobileDocuments.pick (folders |> Seq.cast<IStorageItem> |> List.ofSeq) share report
+                    return List.tryHead paths
+                else return localPaths (folders |> Seq.cast<IStorageItem>) |> List.tryHead
             }
 
         member _.Reveal(path) =
             if Directory.Exists path then
-                top.Launcher.LaunchDirectoryInfoAsync(DirectoryInfo path) |> ignore
+                if OperatingSystem.IsAndroid() then
+                    try MobileDocuments.browse top documents path with ex -> report ex.Message
+                else top.Launcher.LaunchDirectoryInfoAsync(DirectoryInfo path) |> ignore
 
         member _.Notify(title, message) =
             notifications.Show(Notification(title, message, NotificationType.Information, TimeSpan.FromSeconds 6.0))
@@ -42,6 +50,7 @@ type internal TopLevelServices(top: TopLevel, notifications: WindowNotificationM
 type MainView() as this =
     inherit UserControl()
 
+    let mutable backSubscription: IDisposable option = None
     let mutable services: TopLevelServices option = None
     let clipboardCleanup = DispatcherTimer(Interval = TimeSpan.FromSeconds 30.)
     let mutable clipboardAdapter: ClipboardAdapter option = None
@@ -71,7 +80,7 @@ type MainView() as this =
                 | Some existing -> existing
                 | None ->
                     let manager = WindowNotificationManager(top, Position = NotificationPosition.BottomRight, MaxItems = 3)
-                    let created = TopLevelServices(top, manager)
+                    let created = TopLevelServices(top, manager, this.FindControl<DockPanel>("DocumentPanel") |> nonNull)
                     services <- Some created
                     created
             vm.Ui <- current
@@ -95,6 +104,71 @@ type MainView() as this =
                     adapter.PruneAsync() |> ignore)
         | _ -> ()
 
+    let setupPhone (page: Grid) (tools: ScrollViewer) =
+        let pages = this.FindControl<TabControl>("Pages") |> nonNull
+        let header = this.FindControl<Grid>("PhoneHeader") |> nonNull
+        let title = this.FindControl<TextBlock>("PhoneTitle") |> nonNull
+        let logo = this.FindControl<Border>("PhoneLogo") |> nonNull
+        let back = this.FindControl<Button>("PhoneBack") |> nonNull
+        let menu = this.FindControl<Button>("PhoneMenu") |> nonNull
+        let home = this.FindControl<Border>("ThisDevice") |> nonNull
+        let reconnect = this.FindControl<Button>("Reconnect") |> nonNull
+        reconnect.Content <- "Обновить"
+        home.Background <- Media.SolidColorBrush(Media.Color.Parse "#204AB1")
+        home.SetValue(Primitives.TemplatedControl.ForegroundProperty, Media.Brushes.White) |> ignore
+        let shell = this.FindControl<DockPanel>("Shell") |> nonNull
+        shell.Classes.Add "phone"
+        shell.Background <- Media.SolidColorBrush(Media.Color.Parse "#0D5475B8")
+        header.IsVisible <- true
+        pages.Classes.Add "phone"
+        let navigation = this.FindControl<WrapPanel>("PhoneNavigation") |> nonNull
+        let navigate index =
+            navigation.IsVisible <- false
+            pages.SelectedIndex <- index
+        back.Click.Add(fun _ -> navigate 0)
+        menu.Click.Add(fun _ ->
+            navigation.Children.Clear()
+            if not navigation.IsVisible then
+                for index in 0 .. pages.Items.Count - 1 do
+                    let tab = nonNull pages.Items[index] :?> TabItem
+                    if tab.IsVisible && index <> pages.SelectedIndex then
+                        let item = Button(Content = tab.Header)
+                        item.Click.Add(fun _ -> navigate index)
+                        navigation.Children.Add item
+            navigation.IsVisible <- not navigation.IsVisible)
+
+        // Reuse the same action forms, permissions and chat as the desktop.
+        let cards = this.FindControl<StackPanel>("ToolCards") |> nonNull
+        let actions = this.FindControl<Border>("ActionCard") |> nonNull
+        let chat = this.FindControl<DockPanel>("ChatPane") |> nonNull
+        cards.Children.Remove actions |> ignore
+        page.Children.Remove chat |> ignore
+        page.Children.Remove tools |> ignore
+        let tabs = TabControl(Padding = Thickness 0.)
+        let actionTab = TabItem(Header = "Команды", Content = ScrollViewer(Content = actions))
+        let chatTab = TabItem(Header = "Чат", Content = chat)
+        tabs.Items.Add actionTab |> ignore
+        tabs.Items.Add chatTab |> ignore
+        tabs.Items.Add(TabItem(Header = "Ещё", Content = tools)) |> ignore
+        page.ColumnDefinitions <- ColumnDefinitions("*")
+        page.Children.Insert(0, tabs)
+        let updateHeader () =
+            let index = pages.SelectedIndex
+            if index >= 0 then
+                logo.IsVisible <- (index = 0)
+                back.IsVisible <- index <> 0
+                title.Text <- if index = 0 then "Relaydo" else string ((nonNull pages.Items[index] :?> TabItem).Header)
+        pages.SelectionChanged.Add(fun e -> if obj.ReferenceEquals(e.Source, pages) then updateHeader ())
+        page.DataContextChanged.Add(fun _ ->
+            match page.DataContext with
+            | :? DeviceViewModel as selected ->
+                chatTab.IsVisible <- selected.HasChat
+                tabs.SelectedIndex <- 0
+                if selected.IsOnline then selected.RefreshActionsCommand.Execute null
+                title.Text <- selected.Name
+            | _ -> ())
+        updateHeader ()
+
     let droppedPaths (e: DragEventArgs) =
         match e.DataTransfer.TryGetFiles() with
         | null -> []
@@ -109,8 +183,9 @@ type MainView() as this =
         | page ->
             let tools = this.FindControl<ScrollViewer>("DeviceTools") |> nonNull
             let mutable stacked = false
+            if OperatingSystem.IsAndroid() then setupPhone page tools
             page.SizeChanged.Add(fun change ->
-                let compact = change.NewSize.Width < 680.
+                let compact = not (OperatingSystem.IsAndroid()) && change.NewSize.Width < 680.
                 if compact <> stacked then
                     stacked <- compact
                     page.ColumnDefinitions <- ColumnDefinitions(if compact then "*" else "*,360")
@@ -165,10 +240,28 @@ type MainView() as this =
     override _.OnAttachedToVisualTree(e) =
         base.OnAttachedToVisualTree e
         connect ()
+        if OperatingSystem.IsAndroid() then
+            let top = TopLevel.GetTopLevel this |> nonNull
+            let navigation = this.FindControl<WrapPanel>("PhoneNavigation") |> nonNull
+            let documents = this.FindControl<DockPanel>("DocumentPanel") |> nonNull
+            backSubscription <- Some(top.BackRequested.Subscribe(fun args ->
+                match viewModel () with
+                | _ when documents.IsVisible ->
+                    documents.IsVisible <- false
+                    args.Handled <- true
+                | _ when navigation.IsVisible ->
+                    navigation.IsVisible <- false
+                    args.Handled <- true
+                | Some vm when vm.SelectedTab > 0 ->
+                    vm.SelectedTab <- 0
+                    args.Handled <- true
+                | _ -> ()))
 
     override _.OnDetachedFromVisualTree(e) =
         clipboardCleanup.Stop()
         clipboardAdapter <- None
+        backSubscription |> Option.iter (fun subscription -> subscription.Dispose())
+        backSubscription <- None
         base.OnDetachedFromVisualTree e
 
     override _.OnDataContextChanged(e) =

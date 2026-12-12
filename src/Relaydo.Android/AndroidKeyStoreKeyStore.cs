@@ -90,7 +90,7 @@ public sealed class AndroidKeyStoreKeyStore : IKeyStore
 
     private static IKey MasterKey()
     {
-        var store = KeyStore.GetInstance(Provider) ?? throw new InvalidOperationException("No AndroidKeyStore");
+        var store = Java.Security.KeyStore.GetInstance(Provider) ?? throw new InvalidOperationException("No AndroidKeyStore");
         store.Load(null);
         if (!store.ContainsAlias(Alias))
         {

@@ -295,6 +295,23 @@ type TransferService
         if sharedFolders.IsNone then invalidOp "Плагин общих папок выключен"
 
     let transfersDir = Path.Combine(dataDirectory, "transfers")
+    let pickedDirectory = Path.Combine(transfersDir, "picked")
+
+    // Each picker invocation owns a separate batch. Queued batches survive restarts.
+    let pickedBatch (source: string) =
+        if source.StartsWith(pickedDirectory + string Path.DirectorySeparatorChar, StringComparison.Ordinal) then
+            let name = Path.GetRelativePath(pickedDirectory, source).Split(Path.DirectorySeparatorChar)[0]
+            match Guid.TryParseExact(name, "N") with
+            | true, _ -> Some(Path.Combine(pickedDirectory, name))
+            | _ -> None
+        else None
+
+    let releaseBatches (batches: string seq) =
+        for path in Seq.distinct batches do
+            try
+                if Directory.Exists path then Directory.Delete(path, true)
+            with ex -> log.LogWarning(ex, "Could not remove outgoing batch")
+
     let outgoingFile = Path.Combine(transfersDir, "outgoing.json")
     let incomingDir = Path.Combine(transfersDir, "incoming")
 
@@ -551,6 +568,7 @@ type TransferService
                 let info = infoOfOutgoing o
                 addHistory info
                 info)
+        o.Files |> Seq.choose (fun file -> pickedBatch file.Source) |> releaseBatches
         match state with
         | Completed -> log.LogInformation("Sent {Title} to {Peer}", info.Title, o.PeerId)
         | Failed reason -> log.LogWarning("Sending {Title} to {Peer} failed: {Reason}", info.Title, o.PeerId, reason)
@@ -771,13 +789,11 @@ type TransferService
 
     let hasFreeSpace (folder: string) (bytes: int64) =
         try
-            let root = Path.GetPathRoot(Path.GetFullPath folder)
-            match root with
-            | null
-            | "" -> true
-            | r ->
-                let drive = DriveInfo r
-                not drive.IsReady || drive.AvailableFreeSpace > bytes + 64L * 1024L * 1024L
+            // Unix mount points (notably Android /data) can differ from the root filesystem.
+            let mutable dir = DirectoryInfo folder
+            while not dir.Exists && not (isNull dir.Parent) do dir <- nonNull dir.Parent
+            let drive = DriveInfo(if OperatingSystem.IsWindows() then dir.Root.FullName else dir.FullName)
+            not drive.IsReady || bytes < drive.AvailableFreeSpace - 64L * 1024L * 1024L
         with _ ->
             true
 
@@ -1172,6 +1188,13 @@ type TransferService
         lock gate (fun () ->
             loadOutgoing ()
             loadIncoming ())
+        if Directory.Exists pickedDirectory then
+            let queued =
+                outgoing.Values |> Seq.collect (fun o -> o.Files)
+                |> Seq.choose (fun f -> pickedBatch f.Source) |> Set.ofSeq
+            Directory.GetDirectories pickedDirectory
+            |> Seq.filter (fun path -> pickedBatch path = Some path && not (queued.Contains path))
+            |> releaseBatches
         node.RegisterRpc(FileMethods.Offer, Permission.None, onOffer) // checked per target
         node.RegisterRpc(FileMethods.Finish, Permission.None, onFinish)
         node.RegisterRpc(FileMethods.Cancel, Permission.None, onCancel)
@@ -1199,6 +1222,9 @@ type TransferService
                 |> Seq.sortBy (fun t -> t.CreatedAt)
                 |> List.ofSeq
             active @ List.ofSeq history)
+
+    /// Private working directory for documents without a local path.
+    member _.PickedDirectory = pickedDirectory
 
     /// Sends files and folders to the device's receive folder. Queued while the device is offline.
     member _.SendAsync(peerId: string, paths: string list) : Task<Guid> =

@@ -1,6 +1,8 @@
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
+using Android.Net.Wifi;
+using Relaydo.Core;
 using Avalonia.Android;
 
 namespace Relaydo.Android;
@@ -21,4 +23,25 @@ namespace Relaydo.Android;
     DataHost = "pair")]
 public class MainActivity : AvaloniaMainActivity
 {
+    private WifiManager.MulticastLock? discovery;
+
+    protected override void OnStart()
+    {
+        base.OnStart();
+        if (ApplicationContext?.GetSystemService(Context.WifiService) is WifiManager wifi)
+        {
+            discovery = wifi.CreateMulticastLock("Relaydo.Discovery");
+            try { discovery?.Acquire(); }
+            catch (Java.Lang.SecurityException) { discovery?.Dispose(); discovery = null; }
+        }
+        AppRuntime.Current?.Node.ReconnectNow();
+    }
+
+    protected override void OnStop()
+    {
+        if (discovery?.IsHeld == true) discovery.Release();
+        discovery?.Dispose();
+        discovery = null;
+        base.OnStop();
+    }
 }

@@ -44,14 +44,50 @@
             <Setter Property="HorizontalAlignment" Value="Right" />
             <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListAccentLowBrush}" />
         </Style>
+        <Style Selector="TabControl.phone /template/ ItemsPresenter">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="DockPanel.phone Border.card">
+            <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundAltHighBrush}" />
+            <Setter Property="CornerRadius" Value="16" />
+            <Setter Property="Padding" Value="16" />
+        </Style>
+        <Style Selector="DockPanel.phone Button">
+            <Setter Property="MinHeight" Value="42" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="12,7" />
+        </Style>
+        <Style Selector="DockPanel.phone TextBox">
+            <Setter Property="MinHeight" Value="44" />
+            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="DockPanel.phone TabItem">
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="Padding" Value="10,8" />
+        </Style>
     </UserControl.Styles>
 
-    <DockPanel>
+    <Grid>
+    <DockPanel x:Name="Shell">
+        <Grid x:Name="PhoneHeader" DockPanel.Dock="Top" IsVisible="False" Margin="16,8,16,6"
+              ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+            <Border x:Name="PhoneLogo" CornerRadius="12" Background="#2455CC" Width="40" Height="40">
+                <TextBlock Text="R" FontWeight="Bold" FontSize="24" Foreground="White"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <Button x:Name="PhoneBack" IsVisible="False" Content="←" FontSize="20" AutomationProperties.Name="Назад" />
+            <TextBlock x:Name="PhoneTitle" Grid.Column="1" Text="Relaydo" FontSize="21" FontWeight="SemiBold"
+                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            <Button x:Name="PhoneMenu" Grid.Column="2" Content="Меню" />
+        </Grid>
+        <WrapPanel x:Name="PhoneNavigation" DockPanel.Dock="Top" IsVisible="False"
+                   Margin="16,4,16,8" ItemSpacing="6" LineSpacing="6" />
         <SelectableTextBlock DockPanel.Dock="Bottom" Text="{Binding StatusMessage}" TextWrapping="Wrap" FontWeight="SemiBold"
                              Margin="16,6,16,10"
                              IsVisible="{Binding StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
-        <TabControl SelectedIndex="{Binding SelectedTab}" Padding="0">
+        <TabControl x:Name="Pages" SelectedIndex="{Binding SelectedTab}" Padding="0">
 
             <!-- 0: devices and pairing -->
             <TabItem Header="Устройства">
@@ -59,9 +95,9 @@
                     <StackPanel Margin="16" Spacing="12" MaxWidth="680">
 
                         <!-- This device -->
-                        <Border Classes="card">
+                        <Border x:Name="ThisDevice" Classes="card">
                             <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto">
-                                <TextBlock Text="{Binding DeviceName}" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding DeviceName}" FontSize="{OnPlatform Android=18, Default=22}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                 <TextBlock Grid.Column="1" Text="{Binding PlatformName}" Classes="muted" VerticalAlignment="Center" />
                                 <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="6">
                                     <TextBlock Text="Код устройства" Classes="muted" />
@@ -74,7 +110,7 @@
                         <!-- Paired devices -->
                         <Grid ColumnDefinitions="*,Auto">
                             <TextBlock Text="Мои устройства" Classes="section" />
-                            <Button Grid.Column="1" Content="Переподключить" Command="{Binding ReconnectCommand}" />
+                            <Button x:Name="Reconnect" Grid.Column="1" Content="Переподключить" Command="{Binding ReconnectCommand}" />
                         </Grid>
                         <TextBlock Text="Пока нет спаренных устройств. Покажите код на одном устройстве и введите его на другом."
                                    Classes="muted" IsVisible="{Binding !HasPaired}" />
@@ -87,18 +123,19 @@
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:PeerItemViewModel">
                                     <Border Classes="card">
-                                        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto">
-                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="4">
+                                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
                                                 <Ellipse Width="10" Height="10" VerticalAlignment="Center"
                                                          Fill="{DynamicResource SystemAccentColor}" IsVisible="{Binding IsOnline}" />
-                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                            </StackPanel>
+                                                <TextBlock Grid.Column="1" Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            </Grid>
                                             <TextBlock Grid.Column="1" Text="{Binding StatusText}" Classes="muted" />
                                             <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="muted">
                                                 <Run Text="{Binding Platform}" /><Run Text=" · код " /><Run Text="{Binding ShortId}" FontFamily="monospace" />
                                             </TextBlock>
                                             <TextBlock Grid.Row="2" Text="{Binding Detail}" Classes="muted" />
-                                            <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                            <WrapPanel Grid.Row="{OnPlatform Default=2, Android=3}" Grid.Column="{OnPlatform Default=1, Android=0}"
+                                                       Grid.ColumnSpan="{OnPlatform Default=1, Android=2}" ItemSpacing="6" LineSpacing="4">
                                                 <TextBlock Text="{Binding PingText}" VerticalAlignment="Center" Classes="muted" />
                                                 <Border Classes="badge" IsVisible="{Binding HasUnread}">
                                                     <TextBlock Text="{Binding Unread}" Foreground="White" FontSize="12" />
@@ -106,7 +143,7 @@
                                                 <Button Content="Открыть" Command="{Binding OpenCommand}" Classes="accent" />
                                                 <Button Content="Пинг" Command="{Binding PingCommand}" IsEnabled="{Binding IsOnline}" />
                                                 <Button Content="Удалить" Command="{Binding RemoveCommand}" />
-                                            </StackPanel>
+                                            </WrapPanel>
                                         </Grid>
                                     </Border>
                                 </DataTemplate>
@@ -207,7 +244,7 @@
                           ColumnSpacing="16" Background="Transparent">
 
                         <!-- Chat -->
-                        <DockPanel>
+                        <DockPanel x:Name="ChatPane">
                             <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="0,0,0,8">
                                 <TextBlock Text="{Binding Name}" FontSize="20" FontWeight="SemiBold" />
                                 <TextBlock Classes="muted">
@@ -216,7 +253,7 @@
                                 </TextBlock>
                             </StackPanel>
                             <Grid DockPanel.Dock="Bottom" IsVisible="{Binding HasChat}" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,8,0,0">
-                                <TextBox x:Name="DraftBox" Text="{Binding Draft}" PlaceholderText="Сообщение… (Enter — отправить)"
+                                <TextBox x:Name="DraftBox" Text="{Binding Draft}" PlaceholderText="{OnPlatform Android=Сообщение…, Default='Сообщение… (Enter — отправить)'}"
                                          AcceptsReturn="False" TextWrapping="Wrap" MaxHeight="120" />
                                 <Button Grid.Column="1" Content="Отправить" Command="{Binding SendCommand}" Classes="accent"
                                         IsDefault="False" VerticalAlignment="Bottom" />
@@ -246,11 +283,11 @@
 
                         <!-- Files, shared folders of the device, permissions -->
                         <ScrollViewer x:Name="DeviceTools" Grid.Column="1">
-                            <StackPanel Spacing="12">
+                            <StackPanel x:Name="ToolCards" Spacing="12">
                                 <Border Classes="card" IsVisible="{Binding HasFiles}">
                                     <StackPanel Spacing="8">
                                         <TextBlock Text="Отправить" FontWeight="SemiBold" />
-                                        <TextBlock Classes="muted" Text="Или перетащите файлы и папки в это окно. Если устройство не в сети, они уйдут при подключении; оборванная передача докачается." />
+                                        <TextBlock IsVisible="{OnPlatform Default=True, Android=False}" Classes="muted" Text="Или перетащите файлы и папки в это окно. Если устройство не в сети, они уйдут при подключении; оборванная передача докачается." />
                                         <StackPanel Orientation="Horizontal" Spacing="8">
                                             <Button Content="Файлы…" Command="{Binding SendFilesCommand}" />
                                             <Button Content="Папку…" Command="{Binding SendFolderCommand}" />
@@ -323,7 +360,9 @@
                                         <CheckBox Content="Читать мой буфер обмена по запросу" IsVisible="{Binding HasClipboard}" IsChecked="{Binding AllowClipboard}" />
                                         <CheckBox Content="Присылать файлы" IsVisible="{Binding HasFiles}" IsChecked="{Binding AllowReceiveFiles}" />
                                         <CheckBox Content="Просматривать папки с доступом по правам устройства" IsVisible="{Binding HasSharedFolders}" IsChecked="{Binding AllowBrowse}" />
-                                        <CheckBox Content="Загружать в мои общие папки (если папка разрешает запись)" IsVisible="{Binding HasSharedFolders}" IsChecked="{Binding AllowWrite}" />
+                                        <Border IsVisible="{OnPlatform Default=True, Android=False}">
+                                            <CheckBox Content="Загружать в мои общие папки (если папка разрешает запись)" IsVisible="{Binding HasSharedFolders}" IsChecked="{Binding AllowWrite}" />
+                                        </Border>
                                         <CheckBox Content="Подключаться к другим устройствам через это устройство" IsVisible="{Binding HasRelay}" IsChecked="{Binding AllowRelay}" />
                                     </StackPanel>
                                 </Border>
@@ -336,10 +375,10 @@
                                     </StackPanel>
                                 </Border>
 
-                                <Border Classes="card">
+                                <Border x:Name="ActionCard" Classes="card">
                                     <StackPanel Spacing="8">
                                         <TextBlock Text="Действия на устройстве" FontWeight="SemiBold" />
-                                        <Button Content="Получить список" Command="{Binding RefreshActionsCommand}" IsEnabled="{Binding IsOnline}" />
+                                        <Button Content="{OnPlatform Default='Получить список', Android=Обновить}" Command="{Binding RefreshActionsCommand}" IsEnabled="{Binding IsOnline}" />
                                         <TextBlock Text="{Binding ActionStatus}" Classes="muted" TextWrapping="Wrap"
                                                    IsVisible="{Binding ActionStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                         <ItemsControl ItemsSource="{Binding RemoteActions}">
@@ -424,11 +463,11 @@
                 <Border DataContext="{Binding Transfers}">
                     <DockPanel x:DataType="vm:TransfersViewModel" Margin="16,8,16,8">
                         <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,0,0,8">
-                            <TextBlock Classes="muted" VerticalAlignment="Center">
+                            <TextBlock Classes="muted" VerticalAlignment="Center" IsVisible="{OnPlatform Default=True, Android=False}">
                                 <Run Text="Полученное сохраняется в " /><Run Text="{Binding ReceiveDirectory}" />
                             </TextBlock>
-                            <Button Grid.Column="1" Content="Открыть папку" Command="{Binding OpenInboxCommand}" />
-                            <Button Grid.Column="2" Content="Убрать завершённые" Command="{Binding ClearCommand}" />
+                            <Button Grid.Column="1" Content="{OnPlatform Default='Открыть папку', Android=Полученные}" Command="{Binding OpenInboxCommand}" />
+                            <Button Grid.Column="2" Content="{OnPlatform Default='Убрать завершённые', Android=Очистить}" Command="{Binding ClearCommand}" />
                         </Grid>
                         <TextBlock DockPanel.Dock="Top" Classes="muted" IsVisible="{Binding IsEmpty}"
                                    Text="Передач пока нет. Откройте устройство и отправьте файлы или скачайте что-нибудь из его папок." />
@@ -467,7 +506,9 @@
                 <Border DataContext="{Binding SharedFolders}">
                     <ScrollViewer x:DataType="vm:SharedFoldersViewModel">
                         <StackPanel Margin="16,8,16,8" Spacing="12" MaxWidth="760" HorizontalAlignment="Left">
-                            <Border Classes="card">
+                            <TextBlock Classes="muted" IsVisible="{OnPlatform Default=False, Android=True}"
+                                       Text="Полученные файлы доступны в разделе «Передачи». При добавлении папки Relaydo создаёт отдельную копию для чтения. Изменения оригинала не синхронизируются. При удалении из списка копия удаляется." />
+                            <Border Classes="card" IsVisible="{OnPlatform Default=True, Android=False}">
                                 <StackPanel Spacing="8">
                                     <TextBlock Text="Куда сохранять полученные файлы" FontWeight="SemiBold" />
                                     <SelectableTextBlock Text="{Binding ReceiveDirectory}" TextWrapping="Wrap" />
@@ -480,10 +521,10 @@
 
                             <Grid ColumnDefinitions="*,Auto">
                                 <TextBlock Text="Мои общие папки" Classes="section" />
-                                <Button Grid.Column="1" Content="Добавить папку…" Command="{Binding AddCommand}" Classes="accent" />
+                                <Button Grid.Column="1" Content="{OnPlatform Default='Добавить папку…', Android=Добавить…}" Command="{Binding AddCommand}" Classes="accent" />
                             </Grid>
                             <TextBlock Classes="muted"
-                                       Text="Выберите доступ отдельно для каждой папки. Загружать файлы могут устройства с правом на запись, если у папки включена «Запись»." />
+                                       IsVisible="{OnPlatform Default=True, Android=False}" Text="Выберите доступ отдельно для каждой папки. Загружать файлы могут устройства с правом на запись, если у папки включена «Запись»." />
                             <TextBlock Classes="muted" IsVisible="{Binding IsEmpty}" Text="Пока ничего не раздаётся." />
                             <ItemsControl ItemsSource="{Binding Items}">
                                 <ItemsControl.ItemsPanel>
@@ -497,11 +538,11 @@
                                             <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
                                                 <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
                                                 <StackPanel Grid.Column="1" Grid.RowSpan="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                    <CheckBox Content="Запись" IsChecked="{Binding Writable}" />
+                                                    <CheckBox IsVisible="{OnPlatform Default=True, Android=False}" Content="Запись" IsChecked="{Binding Writable}" />
                                                     <Button Content="Открыть" Command="{Binding OpenCommand}" />
                                                     <Button Content="Убрать" Command="{Binding RemoveCommand}" />
                                                 </StackPanel>
-                                                <TextBlock Grid.Row="1" Text="{Binding Path}" Classes="muted" TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Grid.Row="1" IsVisible="{OnPlatform Default=True, Android=False}" Text="{Binding Path}" Classes="muted" TextTrimming="CharacterEllipsis" />
                                                 <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Spacing="6">
                                                     <TextBlock Text="{Binding AudienceText}" Classes="muted" TextWrapping="Wrap" />
                                                     <ComboBox SelectedIndex="{Binding AccessMode, Mode=TwoWay}" AutomationProperties.Name="Доступ к папке">
@@ -604,4 +645,13 @@
             </TabItem>
         </TabControl>
     </DockPanel>
+    <DockPanel x:Name="DocumentPanel" IsVisible="False" Background="{DynamicResource SystemControlBackgroundAltHighBrush}">
+        <TextBlock DockPanel.Dock="Top" x:Name="DocumentStatus" Margin="16" TextWrapping="Wrap" />
+        <WrapPanel DockPanel.Dock="Bottom" Margin="16" ItemSpacing="10">
+            <Button x:Name="CloseDocuments" Content="Закрыть" MinHeight="44" />
+            <Button x:Name="SaveDocument" Content="Сохранить как…" Classes="accent" MinHeight="44" />
+        </WrapPanel>
+        <ListBox x:Name="Documents" Margin="12" />
+    </DockPanel>
+    </Grid>
 </UserControl>

@@ -168,7 +168,17 @@ type SharedFolderItemViewModel(folder: SharedFolder, store: SharedFolderStore, r
     let mutable peerKeys = []
     let mutable audience: PeerRecord list = []
     let devices = ObservableCollection<SharedFolderPeerViewModel>()
-    let removeCommand = RelayCommand(fun () -> store.Remove folder.Id)
+    let removeCommand = RelayCommand(fun () ->
+        store.Remove folder.Id
+        if OperatingSystem.IsAndroid() then
+            match AppRuntime.Current with
+            | NonNull runtime ->
+                let root = Path.Combine(runtime.Platform.AppDataDirectory, "shared-imports")
+                match Directory.GetParent folder.Path with
+                | NonNull parent when Path.GetDirectoryName(parent.FullName) = root && fst (Guid.TryParseExact(parent.Name, "N")) ->
+                    try parent.Delete(true) with ex -> report ex.Message
+                | _ -> ()
+            | _ -> ())
     let openCommand = RelayCommand(fun () -> reveal folder.Path)
 
     let apply change =
@@ -275,7 +285,7 @@ type SharedFoldersViewModel(runtime: AppRuntime, store: SharedFolderStore, ui: u
             match ui () with
             | null -> ()
             | services ->
-                match! services.PickFolderAsync "Папка, которую увидят ваши устройства" with
+                match! services.PickFolderAsync("Папка, которую увидят ваши устройства", true) with
                 | Some path ->
                     try
                         let f = store.Add path
@@ -290,7 +300,7 @@ type SharedFoldersViewModel(runtime: AppRuntime, store: SharedFolderStore, ui: u
             match ui () with
             | null -> ()
             | services ->
-                match! services.PickFolderAsync "Куда сохранять полученные файлы" with
+                match! services.PickFolderAsync("Куда сохранять полученные файлы", false) with
                 | Some path ->
                     runtime.Settings.SetString(SettingKeys.ReceiveDirectory, path)
                     this.Notify(nameof this.ReceiveDirectory)

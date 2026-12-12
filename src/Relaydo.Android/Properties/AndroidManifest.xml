@@ -6,6 +6,6 @@
 	<!-- Receiving LAN discovery broadcasts (MulticastLock), stage 1. -->
 	<uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
 	<!-- Keys and settings live in app-private storage: keep them out of cloud/device-transfer backups. -->
-	<application android:label="Relaydo" android:icon="@drawable/Icon"
+	<application android:label="Relaydo" android:icon="@drawable/icon"
 	             android:allowBackup="false" android:fullBackupContent="false" />
 </manifest>

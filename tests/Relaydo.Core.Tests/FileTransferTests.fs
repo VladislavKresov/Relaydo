@@ -291,6 +291,39 @@ let ``a transfer queued while the device is offline survives a restart of the se
     }
 
 [<Fact>]
+let ``picker batches survive queued restart and are released separately on cancellation and completion`` () =
+    task {
+        use dirA = new TestDirectory()
+        use dirB = new TestDirectory()
+        let! a1, b1 = paired dirA dirB
+        let bId = b1.Id
+        do! (b1 :> IAsyncDisposable).DisposeAsync()
+        do! waitUntil "B offline" timeout (fun () -> a1.Node.Status bId <> Online)
+        let batch () = Path.Combine(a1.Transfers.PickedDirectory, Guid.NewGuid().ToString("N"))
+        let queued, cancelled, orphan = batch (), batch (), batch ()
+        let source = writeRandom (Path.Combine(queued, "picked.bin")) 8193
+        let expected = sha source
+        let other = writeRandom (Path.Combine(cancelled, "second.bin")) 8193
+        let ordinary = writeRandom (Path.Combine(dirA.Path, "kept.bin")) 8193
+        let! id = a1.Transfers.SendAsync(bId, [ source; ordinary ])
+        let! cancelId = a1.Transfers.SendAsync(bId, [ other ])
+        do! a1.Transfers.CancelAsync cancelId
+        Assert.False(Directory.Exists cancelled)
+        Assert.True(File.Exists source)
+        do! (a1 :> IAsyncDisposable).DisposeAsync()
+        writeRandom (Path.Combine(orphan, "partial.bin")) 32 |> ignore
+        use! a = startedApp (new TestApp(dirA.Path, "A"))
+        Assert.False(Directory.Exists orphan)
+        Assert.True(File.Exists source)
+        use! b = startedApp (new TestApp(dirB.Path, "B"))
+        a.Node.AddEndPoint(b.Id, b.EndPoint)
+        do! waitState a id Completed
+        do! waitUntil "release picker batch" timeout (fun () -> not (Directory.Exists queued))
+        Assert.True(File.Exists ordinary)
+        Assert.Equal(expected, sha (Path.Combine(b.ReceiveDirectory, "picked.bin")))
+    }
+
+[<Fact>]
 let ``shared folders: permissions, browsing, download and upload`` () =
     task {
         use dirA = new TestDirectory()

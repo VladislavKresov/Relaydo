@@ -322,7 +322,7 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
             | null -> ()
             | services ->
                 if folder then
-                    match! services.PickFolderAsync "Папка для отправки" with
+                    match! services.PickFolderAsync("Папка для отправки", false) with
                     | Some path -> do! sendPaths [ path ]
                     | None -> ()
                 else
