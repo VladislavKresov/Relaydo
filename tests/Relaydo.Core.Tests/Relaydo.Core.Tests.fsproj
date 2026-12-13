@@ -9,6 +9,7 @@
     <Compile Include="TestDirectory.fs" />
     <Compile Include="SettingsTests.fs" />
     <Compile Include="WindowsUpdatesTests.fs" />
+    <Compile Include="AndroidUpdatesTests.fs" />
     <Compile Include="KeyStoreTests.fs" />
     <Compile Include="DeviceIdentityTests.fs" />
     <Compile Include="NetSyncTests.fs" />

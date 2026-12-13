@@ -27,7 +27,9 @@ public class Application : AvaloniaAndroidApplication<App>
             DefaultDeviceName(),
             new AndroidKeyStoreKeyStore(System.IO.Path.Combine(dataDir, "keys")),
             new ILoggerProvider[] { new LogcatLoggerProvider() });
-        AppRuntime.Initialize(platform);
+        var runtime = AppRuntime.Initialize(platform);
+        if (runtime.Clipboard is { } clipboard)
+            clipboard.Value.AttachClipboard(new AndroidClipboard(this));
 
         return base.CustomizeAppBuilder(builder).WithInterFont();
     }

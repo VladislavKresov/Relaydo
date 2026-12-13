@@ -24,6 +24,15 @@ namespace Relaydo.Android;
 public class MainActivity : AvaloniaMainActivity
 {
     private WifiManager.MulticastLock? discovery;
+    private static volatile bool focused;
+
+    public override void OnWindowFocusChanged(bool hasFocus)
+    {
+        base.OnWindowFocusChanged(hasFocus);
+        focused = hasFocus;
+    }
+
+    internal static bool IsFocused => focused;
 
     protected override void OnStart()
     {
@@ -39,6 +48,7 @@ public class MainActivity : AvaloniaMainActivity
 
     protected override void OnStop()
     {
+        focused = false;
         if (discovery?.IsHeld == true) discovery.Release();
         discovery?.Dispose();
         discovery = null;

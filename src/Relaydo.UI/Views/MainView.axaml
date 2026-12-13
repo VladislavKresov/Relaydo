@@ -357,7 +357,9 @@
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
                                         <CheckBox Content="Присылать сообщения" IsVisible="{Binding HasChat}" IsChecked="{Binding AllowMessages}" />
-                                        <CheckBox Content="Читать мой буфер обмена по запросу" IsVisible="{Binding HasClipboard}" IsChecked="{Binding AllowClipboard}" />
+                                        <Border IsVisible="{OnPlatform Default=True, Android=False}">
+                                            <CheckBox Content="Читать мой буфер обмена по запросу" IsVisible="{Binding HasClipboard}" IsChecked="{Binding AllowClipboard}" />
+                                        </Border>
                                         <CheckBox Content="Присылать файлы" IsVisible="{Binding HasFiles}" IsChecked="{Binding AllowReceiveFiles}" />
                                         <CheckBox Content="Просматривать папки с доступом по правам устройства" IsVisible="{Binding HasSharedFolders}" IsChecked="{Binding AllowBrowse}" />
                                         <Border IsVisible="{OnPlatform Default=True, Android=False}">
@@ -420,13 +422,18 @@
                                     </StackPanel>
                                 </Border>
 
-                                <Border Classes="card" IsVisible="{Binding HasClipboard}">
+                                <Border x:Name="ClipboardCard" Classes="card" IsVisible="{Binding HasClipboard}">
                                     <StackPanel Spacing="8">
                                         <TextBlock Text="Буфер обмена устройства" FontWeight="SemiBold" />
+                                        <TextBlock Classes="muted" IsVisible="{OnPlatform Default=False, Android=True}"
+                                                   Text="Сначала прочитайте буфер другого устройства. Кнопка «Скопировать» заменит содержимое буфера телефона. Папки копируются как ZIP." />
                                         <WrapPanel ItemSpacing="8" LineSpacing="4">
                                             <Button Content="Прочитать" Command="{Binding ReadClipboardCommand}" IsEnabled="{Binding IsOnline}" />
                                             <Button Content="Скопировать" Command="{Binding CopyClipboardCommand}" IsEnabled="{Binding HasClipboardSnapshot}" />
                                         </WrapPanel>
+                                        <CheckBox IsVisible="{OnPlatform Default=False, Android=True}" IsChecked="{Binding AllowClipboard}">
+                                            <TextBlock TextWrapping="Wrap" Text="Разрешить этому устройству читать мой буфер, пока Relaydo открыт на экране" />
+                                        </CheckBox>
                                         <TextBlock Text="{Binding ClipboardSummary}" Classes="muted" TextWrapping="Wrap" />
                                         <Image Source="{Binding ClipboardImage}" IsVisible="{Binding HasClipboardImage}"
                                                MaxHeight="180" Stretch="Uniform" HorizontalAlignment="Left"

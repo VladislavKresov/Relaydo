@@ -22,6 +22,9 @@ module SettingKeys =
     [<Literal>]
     let IncludePrereleases = "desktop.includePrereleases"
 
+    [<Literal>]
+    let AndroidPrereleases = "android.includePrereleases"
+
     /// Folder for received files; empty: PlatformServices.DownloadsDirectory.
     [<Literal>]
     let ReceiveDirectory = "files.receiveDirectory"

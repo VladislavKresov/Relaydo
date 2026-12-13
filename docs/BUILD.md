@@ -139,7 +139,7 @@ adb install -r src/Relaydo.Android/bin/Debug/net10.0-android/com.relaydo.app-Sig
 в проекте Android для каждого нового APK.
 
 ```powershell
-dotnet build src/Relaydo.Android -c Release -p:Version=0.3.0-alpha.3 -p:PublishTrimmed=false -p:RunAOTCompilation=false
+dotnet build src/Relaydo.Android -c Release -p:Version=0.3.0-alpha.4 -p:PublishTrimmed=false -p:RunAOTCompilation=false
 ```
 
 Подпишите `src/Relaydo.Android/bin/Release/net10.0-android/com.relaydo.app.apk`
@@ -161,6 +161,20 @@ dotnet build src/Relaydo.Android -c Release -p:Version=0.3.0-alpha.3 -p:PublishT
 и отзыв доступа. На Android «Добавить» создаёт локальную копию папки
 только для чтения. Проверьте, что ПК не видит её до выдачи разрешения,
 после выдачи скачивает файл и после отзыва снова не видит папку.
+
+Откройте устройство и вкладку «Буфер». Проверьте запрет до выдачи разрешения,
+предпросмотр после «Прочитать» и вставку после «Скопировать». Для проверки
+обратного направления выдайте разрешение ПК на вкладке «Буфер» телефона.
+Проверьте текст, PNG и обычные файлы. При копировании папки в Android
+проверьте содержимое ZIP. Для чтения с телефона Relaydo должен быть на экране.
+Не используйте настоящие пароли или личные данные для тестов.
+
+Откройте «Меню» → «Обновления». Проверьте оба канала, сохранение выбора
+после перезапуска, отсутствие предложения обновить текущую версию и ссылку
+на APK из более старой сборки. Проверка учитывает только теги `android-<версия>`
+с опубликованным `Relaydo-<версия>-android.apk` в этом репозитории.
+На предрелизных сборках получение предрелизов по умолчанию включено.
+Браузер скачивает APK, установку пользователь подтверждает в Android.
 
 Android использует вариант `netstandard2.1` пакета NetSync 2.0.0-rc.9
 с AES-CBC и HMAC-SHA256. Вариант `net8.0` вызывает аварийное завершение

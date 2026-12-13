@@ -100,7 +100,7 @@ type ClipboardService(node: Node) =
                     chunk.CopyTo(bytes, offset)
                 return ClipboardSnapshot.decode bytes
             with :? RpcException as error when error.Status = RpcStatus.Forbidden ->
-                return raise (RpcException(error.Status, "На другом устройстве включите «Читать мой буфер обмена по запросу» для этого компьютера."))
+                return raise (RpcException(error.Status, "На другом устройстве разрешите чтение буфера обмена для этого устройства."))
         }
 
     member _.CopyLocalAsync(parts: ClipboardPart list) : Task =

@@ -121,6 +121,9 @@ type MainView() as this =
         shell.Background <- Media.SolidColorBrush(Media.Color.Parse "#0D5475B8")
         header.IsVisible <- true
         pages.Classes.Add "phone"
+        match Relaydo.Core.AppRuntime.Current with
+        | NonNull runtime -> pages.Items.Add(AndroidUpdatePage.create runtime) |> ignore
+        | _ -> ()
         let navigation = this.FindControl<WrapPanel>("PhoneNavigation") |> nonNull
         let navigate index =
             navigation.IsVisible <- false
@@ -140,8 +143,10 @@ type MainView() as this =
         // Reuse the same action forms, permissions and chat as the desktop.
         let cards = this.FindControl<StackPanel>("ToolCards") |> nonNull
         let actions = this.FindControl<Border>("ActionCard") |> nonNull
+        let clipboard = this.FindControl<Border>("ClipboardCard") |> nonNull
         let chat = this.FindControl<DockPanel>("ChatPane") |> nonNull
         cards.Children.Remove actions |> ignore
+        cards.Children.Remove clipboard |> ignore
         page.Children.Remove chat |> ignore
         page.Children.Remove tools |> ignore
         let tabs = TabControl(Padding = Thickness 0.)
@@ -149,6 +154,8 @@ type MainView() as this =
         let chatTab = TabItem(Header = "Чат", Content = chat)
         tabs.Items.Add actionTab |> ignore
         tabs.Items.Add chatTab |> ignore
+        let clipboardTab = TabItem(Header = "Буфер", Content = ScrollViewer(Content = clipboard))
+        tabs.Items.Add clipboardTab |> ignore
         tabs.Items.Add(TabItem(Header = "Ещё", Content = tools)) |> ignore
         page.ColumnDefinitions <- ColumnDefinitions("*")
         page.Children.Insert(0, tabs)
@@ -163,6 +170,7 @@ type MainView() as this =
             match page.DataContext with
             | :? DeviceViewModel as selected ->
                 chatTab.IsVisible <- selected.HasChat
+                clipboardTab.IsVisible <- selected.HasClipboard
                 tabs.SelectedIndex <- 0
                 if selected.IsOnline then selected.RefreshActionsCommand.Execute null
                 title.Text <- selected.Name

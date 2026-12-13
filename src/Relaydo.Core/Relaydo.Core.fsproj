@@ -12,6 +12,7 @@
     <Compile Include="SafePath.fs" />
     <Compile Include="Logging.fs" />
     <Compile Include="Settings.fs" />
+    <Compile Include="AndroidUpdates.fs" />
     <Compile Include="FileKeyStore.fs" />
     <Compile Include="DeviceIdentity.fs" />
     <Compile Include="NetSyncDiagnostics.fs" />

@@ -449,7 +449,9 @@ type MainViewModel(runtime: AppRuntime option) as this =
         and set v = ui <- v
 
     member internal _.ClipboardDirectory =
-        runtime |> Option.map (fun r -> System.IO.Path.Combine(r.Platform.AppDataDirectory, "clipboard-files"))
+        // The Android head supplies a native ClipData adapter.
+        if OperatingSystem.IsAndroid() then None
+        else runtime |> Option.map (fun r -> System.IO.Path.Combine(r.Platform.AppDataDirectory, "clipboard-files"))
 
     member internal _.AttachClipboard(adapter: IClipboardAdapter) =
         runtime
