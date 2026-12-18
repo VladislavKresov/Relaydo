@@ -30,6 +30,9 @@
   <!-- NetSync rc.9 computes GMAC using empty input, which aborts in the .NET 10
        Android native cipher. Its portable build negotiates AES-CBC + HMAC-SHA256. -->
   <ItemGroup Condition="'$(NetSyncProject)' == ''">
+    <PackageReference Include="Avalonia" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
     <PackageReference Include="NetSync" GeneratePathProperty="true" ExcludeAssets="compile;runtime" />
     <Reference Include="NetSync" HintPath="$(PkgNetSync)/lib/netstandard2.1/NetSync.dll" />
   </ItemGroup>
