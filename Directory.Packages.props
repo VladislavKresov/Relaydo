@@ -6,7 +6,7 @@
 
   <ItemGroup Label="F#">
     <!-- With central package management the implicit FSharp.Core reference needs an explicit version. -->
-    <PackageVersion Include="FSharp.Core" Version="10.1.401" />
+    <PackageVersion Include="FSharp.Core" Version="11.0.102" />
   </ItemGroup>
 
   <ItemGroup Label="Network">
