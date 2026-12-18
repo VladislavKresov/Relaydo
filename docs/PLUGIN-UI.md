@@ -22,9 +22,11 @@ Example for `example: {"topic":"","tone":"neutral","notes":""}` and `choices: {"
 ```
 
 - The default is a vertical stack. Rows wrap with the screen width. Fields infer a toggle, selector, numeric or text editor from the example and choices. A textarea enables multiline text. Relaydo supplies navigation, host identity, submit, stop and selectable output. Bind each flat example property once.
-- Use up to 8 KiB per UI, 48 widgets, four levels, 32 fields and 160 characters per label. Keep the whole manifest under 64 KiB. For actions with a UI, string frames are appended verbatim. Other JSON frames are printed on separate lines.
+- Use up to 8 KiB per UI, 48 widgets, four levels, 32 fields and 160 characters per label. Keep the whole manifest under 64 KiB. Stream string frames are decoded as JSON strings once and appended verbatim, including on legacy clients' forms. Other JSON frames are printed on separate lines.
 - Add `"chat":{"bind":"prompt","placeholder":"Message…"}` to a stream layout to bind a string field to the pinned composer. Remove its regular field widget. Reserve `history` for the terminal. The action receives other form fields, the current prompt and an array of previous messages in order, e.g. `[{"role":"user","content":"Hi"},{"role":"assistant","content":"Hello"}]`. Accept missing history from legacy clients.
-- The terminal keeps up to 20 turns in the current device view in memory. It sends recent successful turns that fit the 32 KiB envelope. Changing the model or role continues that context. New chat clears the conversation. Changing devices or restarting can discard it. Plugins are responsible for any storage on the host.
+- The terminal stores chats locally as plaintext JSON in the private profile under `plugin-chats`, separated by peer, pairing and action revision. New chat starts an empty conversation. Select an earlier chat by its first question and timestamp to resume it. Delete removes its local file after confirmation. A new pairing or manifest revision starts a separate history. History does not sync between terminals. Protect the profile and keep it outside shared directories.
+- Only the most recent 20 successful turns that fit the 32 KiB envelope are included in a request. Failed and interrupted replies are excluded. Changing the model or role continues the selected conversation. Plugins are responsible for any storage on the host.
+- Completed replies render Markdown headings, emphasis, bullet points, inline code and fenced code. Links and HTML stay inert.
 
 ## Local Ollama example
 

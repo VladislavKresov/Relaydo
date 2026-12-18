@@ -201,6 +201,10 @@ let ``streams and event rules deliver data and stop after revocation`` (viaRelay
             task {
                 for i in 1 .. 7 do do! emit.Invoke(JsonValue.Create i)
             }))
+        service.AddStream("legacy", "Legacy", JsonObject(), StreamHandler(fun _ emit _ ->
+            task {
+                for part in ["При"; "вет\n"; "\"мир\" "; @"C:\new\code"; " 🎉"] do do! emit.Invoke(JsonValue.Create part)
+            }))
         let ui = JsonNode.Parse("""{"version":1,"children":[],"chat":{"bind":"prompt","placeholder":"Спросить"},"submit":"Send"}""") |> nonNull
         service.AddStream("chat", "Chat", JsonNode.Parse("""{"prompt":""}"""), StreamHandler(fun _ emit _ ->
             task {
@@ -240,6 +244,9 @@ let ``streams and event rules deliver data and stop after revocation`` (viaRelay
             do! until (fun () -> not response.IsRunning)
             Assert.False(response.Failed)
             Assert.Equal("Добрый день!", response.Output)
+            let legacy = engine.Start(host.Id, actions |> List.find (fun a -> a.Title = "Legacy"), "{}")
+            do! until (fun () -> not legacy.IsRunning)
+            Assert.Equal("Привет\n\"мир\" C:\\new\\code 🎉", legacy.Output)
             let work = engine.Start(host.Id, actions |> List.find (fun a -> a.Title = "Work"), "{}")
             do! until (fun () -> not work.IsRunning)
             Assert.Equal(String.Join(Environment.NewLine, [1 .. 7]), work.Output)
@@ -332,3 +339,48 @@ let ``chat context keeps the newest complete turns that fit a stream request`` (
     Assert.Equal("answer", (nonNull history[1]).AsObject()["content"] |> string)
     Assert.Throws<InvalidOperationException>(fun () ->
         ExtensionLayout.withHistory ("{\"prompt\":\"" + String('я',6000) + "\"}") [] |> ignore) |> ignore
+
+[<Fact>]
+let ``plugin conversations survive restart and stay isolated by pairing and action`` () =
+    use dir = new TestDirectory()
+    let load () = PluginChats(dir.Path, "pc", "first", "chat@key")
+    let store = load ()
+    let reply answer =
+        let run = ActionRun()
+        run.Append answer
+        run.Finish()
+        run
+    store.Record("Первый", reply "Привет\nмир")
+    store.New()
+    Assert.Empty store.Current.Turns
+    store.Record("Второй", reply "Ответ")
+    let reopened = load ()
+    Assert.Equal(2, reopened.All.Length)
+    let first = reopened.All |> List.find (fun c -> c.Title = "Первый")
+    reopened.Open first
+    Assert.Equal("Привет\nмир", (snd reopened.Current.Turns.Head).Output)
+    Assert.Empty(PluginChats(dir.Path, "pc", "second", "chat@key").All)
+    Assert.Empty(PluginChats(dir.Path, "pc", "first", "other@key").All)
+    reopened.DeleteCurrent()
+    Assert.Equal("Второй", (load ()).All.Head.Title)
+
+[<Fact>]
+let ``catalog pins identity and selects the newest eligible package`` () =
+    let rid = Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier
+    let item id url = FeedItem(id, Version(2,0,0), rid, Uri(url: string))
+    let url = "https://github.com/VladislavKresov/Relaydo/releases/download/test/plugin.relaydo"
+    let selected = PluginCatalog.Select [| item "local.ollama" "https://example.org/a"; item "untrusted" url |]
+    Assert.Equal<FeedItem[]>(PluginCatalog.Bundled(), selected)
+    Assert.Throws<InvalidDataException>(fun () -> PluginCatalog.Publisher "untrusted" |> ignore) |> ignore
+    if rid = "win-x64" then
+        let update = item "local.ollama" url
+        Assert.Equal(update, Assert.Single(PluginCatalog.Select [|update|]))
+
+[<Fact>]
+let ``headings emphasis and fenced code are distinct spans`` () =
+    let spans = Relaydo.Views.ReplyMarkup.parse "# Тема\r\n## **Название**\n*курсив* и `code`\n```fs\n# **literal**\n```"
+    Assert.Equal(1, spans[0].Heading)
+    Assert.Equal("Тема", spans[0].Text)
+    Assert.True(spans |> Seq.exists (fun s -> s.Heading = 2 && s.Style = Relaydo.Views.ReplyMarkup.Strong))
+    Assert.True(spans |> Seq.exists (fun s -> s.Style = Relaydo.Views.ReplyMarkup.Emphasis && s.Text = "курсив"))
+    Assert.True(spans |> Seq.exists (fun s -> s.Style = Relaydo.Views.ReplyMarkup.Code && s.Text = "# **literal**"))

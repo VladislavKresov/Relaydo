@@ -19,6 +19,7 @@
     <Compile Include="NodeTests.fs" />
     <Compile Include="ChatTests.fs" />
     <Compile Include="ClipboardTests.fs" />
+    <Compile Include="../../src/Relaydo.UI/Views/ReplyMarkup.fs" Link="ReplyMarkup.fs" />
     <Compile Include="ExtensionTests.fs" />
     <Compile Include="FileTransferTests.fs" />
   </ItemGroup>

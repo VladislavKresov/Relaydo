@@ -3,36 +3,17 @@ namespace Relaydo.Core
 open System
 open System.Collections.Generic
 open System.IO
+open System.Text.Json
 open System.Text.Json.Nodes
 open System.Threading
 open System.Threading.Tasks
 open Microsoft.Extensions.Logging
 
-type ActionRun() =
-    let gate = obj()
-    let stop = new CancellationTokenSource()
-    let mutable active = true
-    let mutable output = ""
-    let mutable failed = false
-    member _.Failed = lock gate (fun () -> failed || stop.IsCancellationRequested)
-    member internal _.Fail() = lock gate (fun () -> failed <- true)
-    member _.IsRunning = lock gate (fun () -> active)
-    member _.Output = lock gate (fun () -> output)
-    member _.Cancel() = lock gate (fun () -> if active then stop.Cancel())
-    member internal _.Cancelled = stop.IsCancellationRequested
-    member internal _.Append(text: string, ?fragment: bool) =
-        lock gate (fun () ->
-            let combined = if output = "" then text elif defaultArg fragment false then output + text else output + Environment.NewLine + text
-            output <- combined.Substring(max 0 (combined.Length - 65536)))
-    member internal _.Finish() =
-        lock gate (fun () ->
-            active <- false
-            stop.Dispose())
-
 /// A terminal owns one run and one optional rule per paired action revision.
 type AutomationService(node: Node, api: ExtensionService, directory: string, log: ILogger) =
     let gate = obj()
     let path = Path.Combine(directory, "automations.json")
+    let histories = Dictionary<string * string * string, PluginChats>()
     let runs = Dictionary<string * string, ActionRun>()
     let mutable stopped = false
     let mutable rules = Json.tryLoad path |> Option.defaultWith (fun () -> JsonObject())
@@ -48,6 +29,17 @@ type AutomationService(node: Node, api: ExtensionService, directory: string, log
                 | Some trigger, Some input -> Some(trigger, input)
                 | _ -> None
             | _ -> None)
+
+    // Decode at the transport boundary exactly once, including legacy descriptors without UI.
+    // Replacing escape sequences on the assembled answer would corrupt source code.
+    let appendValue (run: ActionRun) fragment (value: JsonElement) =
+        if value.ValueKind = JsonValueKind.String then
+            run.Append(nonNull (value.GetString()), fragment = fragment)
+        else run.Append(value.GetRawText())
+
+    let appendResult run (result: string) =
+        use document = JsonDocument.Parse result
+        appendValue run false document.RootElement
 
     let stream device action input (run: ActionRun) (onFrame: string -> Task) =
         task {
@@ -65,19 +57,15 @@ type AutomationService(node: Node, api: ExtensionService, directory: string, log
             try
                 while running && not run.Cancelled do
                     let! reply = request "poll"
-                    let batch = (JsonNode.Parse reply |> nonNull).AsObject()
-                    let state = Json.str batch "state"
-                    for frame in (nonNull batch["frames"]).AsArray() do
+                    use document = JsonDocument.Parse reply
+                    let batch = document.RootElement
+                    for frame in batch.GetProperty("frames").EnumerateArray() do
                         if not run.Cancelled then
-                            let text = match frame with null -> "null" | value -> value.ToJsonString()
-                            match frame with
-                            | NonNull v when action.Ui <> "{}" && v.GetValueKind() = Text.Json.JsonValueKind.String ->
-                                run.Append(v.ToString(), fragment = true)
-                            | _ -> run.Append text
-                            do! onFrame text
-                    match state with
-                    | Some "complete" -> running <- false
-                    | Some "running" -> do! Task.Delay 100
+                            appendValue run (action.Mode = "stream") frame
+                            do! onFrame (frame.GetRawText())
+                    match batch.GetProperty("state").GetString() with
+                    | "complete" -> running <- false
+                    | "running" -> do! Task.Delay 100
                     | _ -> invalidOp "Расширение завершило поток с ошибкой"
             finally
                 if running then
@@ -117,9 +105,7 @@ type AutomationService(node: Node, api: ExtensionService, directory: string, log
             task {
                 if action.Mode = "call" then
                     let! value = api.InvokeAsync(device, action, input)
-                    match JsonNode.Parse value with
-                    | NonNull v when action.Ui <> "{}" && v.GetValueKind() = Text.Json.JsonValueKind.String -> run.Append(v.ToString())
-                    | _ -> run.Append value
+                    appendResult run value
                 else
                     do! stream device action input run (fun _ -> Task.CompletedTask)
             })
@@ -133,7 +119,7 @@ type AutomationService(node: Node, api: ExtensionService, directory: string, log
                        readRule device target.Key = Some(source.Key, input) && not run.Cancelled then
                         nextAllowed <- Environment.TickCount64 + 1000L
                         let! value = api.InvokeAsync(device, target, input)
-                        run.Append value
+                        appendResult run value
                 }))
 
     // A replacement session during simultaneous dialing belongs to the same online interval.
@@ -170,6 +156,18 @@ type AutomationService(node: Node, api: ExtensionService, directory: string, log
                 online.Remove device |> ignore
                 for KeyValue((owner, _), run) in runs do
                     if owner = device then run.Cancel()))
+
+    member _.Chats(device, key) =
+        let generation = pairing device
+        if generation = "" then invalidOp "Устройство не спарено"
+        let scope = device, generation, key
+        lock histories (fun () ->
+            match histories.TryGetValue scope with
+            | true, history -> history
+            | _ ->
+                let history = PluginChats(directory, device, generation, key)
+                histories[scope] <- history
+                history)
 
     member _.Find(device, key) =
         lock gate (fun () ->

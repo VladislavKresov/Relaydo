@@ -98,6 +98,12 @@ The terminal keeps running jobs when the device page closes and retains the late
 
 Rules are local to the terminal, scoped to the pairing and exact action revisions. Each target has one rule. An event triggers a normal action on the same host. Event payloads appear in output. The command receives the user's fixed input. Keep secrets out of saved inputs, which are stored in the profile's `automations.json`. The terminal must be running and connected. Mobile subscriptions require the foreground app.
 
+## Built-in catalog
+
+On Windows x64, open Plugins and click Install next to Ollama Chat. The same card offers Update when a newer version is available. Restart Relaydo to activate the change. Review the action grants after updates. The service runs with your OS privileges.
+
+Relaydo ships with a baseline package listing and pins the trusted signing key per plugin ID. On first opening the catalog and on refresh it reads the latest published plugins.json asset among the 30 most recent GitHub releases. Only supported IDs, platforms and repository URLs qualify. The package must pass signature, digest, publisher, ID, version and runtime checks. Publisher changes and downgrades are rejected. The separate third-party section retains manual trust verification.
+
 ## Signed desktop packages
 
 A managed plugin is a self-contained executable accepting its private profile directory as the only argument. Publish one package per runtime. Supported targets are win, linux and osx on x64 or arm64. The service must write its matching manifest within eight seconds and use an available loopback port. Each build has an isolated profile. Managed services run with the current user's OS privileges. Signing authenticates the signing key and payload. Evaluate the publisher before installation.

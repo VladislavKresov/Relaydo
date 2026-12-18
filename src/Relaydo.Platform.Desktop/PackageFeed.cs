@@ -55,7 +55,9 @@ public static class PackageFeed
         return Parse(bytes);
     }
 
-    public static async Task DownloadAsync(FeedItem item, string catalog)
+    public static Task DownloadAsync(FeedItem item, string catalog) => DownloadPackageAsync(item, catalog, null);
+
+    internal static async Task<PackageEntry> DownloadPackageAsync(FeedItem item, string catalog, string? publisher)
     {
         const int maxSize = 192 * 1024 * 1024 + 1024;
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(5));
@@ -69,6 +71,7 @@ public static class PackageFeed
         try
         {
             string target;
+            SignedPackage package;
             using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65536, true))
             {
                 using var input = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
@@ -79,12 +82,15 @@ public static class PackageFeed
                     if (file.Length + count > maxSize) throw new InvalidDataException("Package too large.");
                     await file.WriteAsync(buffer.AsMemory(0, count), deadline.Token).ConfigureAwait(false);
                 }
-                var package = SignedPackage.Verify(file);
+                package = SignedPackage.Verify(file);
+                if (publisher != null && package.Publisher != publisher)
+                    throw new InvalidDataException("Ключ издателя плагина не совпадает с доверенным.");
                 if (package.Id != item.Id || package.Version != item.Version || package.Runtime != item.Runtime)
                     throw new InvalidDataException("Downloaded package differs from the catalog.");
                 target = Path.Combine(catalog, $"{package.Digest}-{package.Publisher[..16]}-{package.Version}.relaydo");
             }
             File.Move(temp, target, true);
+            return new PackageEntry(package, target, false);
         }
         finally { File.Delete(temp); }
     }

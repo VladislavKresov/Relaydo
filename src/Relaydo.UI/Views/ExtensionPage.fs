@@ -19,30 +19,33 @@ module internal ExtensionPage =
         border.Classes.Add "card"
         border
 
-    // Format only finished replies. No link activation or resources from message content.
-    let private markup =
-        Text.RegularExpressions.Regex(@"\x60\x60\x60(?<lang>[\w.+#-]*)\r?\n(?<block>[\s\S]*?)\x60\x60\x60|\x60(?<code>[^\x60\r\n]+)\x60|\*\*(?<bold>[^*\r\n]+)\*\*",
-                                      Text.RegularExpressions.RegexOptions.NonBacktracking)
-
+    let private mono = FontFamily(if OperatingSystem.IsWindows() then "Consolas" else "monospace")
+    let private codeBackground = SolidColorBrush(Color.Parse "#225F82CC")
     let private formatReply (label: SelectableTextBlock) (value: string) =
-        let matches = markup.Matches value |> Seq.cast<Text.RegularExpressions.Match> |> Seq.truncate 128 |> Seq.toList
-        if not matches.IsEmpty then
-            label.Text <- null
-            let spans = Documents.InlineCollection()
-            let add (s: string) = if s.Length > 0 then spans.Add(Documents.Run(s))
-            let mutable pos = 0
-            for m in matches do
-                add (value.Substring(pos, m.Index - pos))
-                if m.Groups["bold"].Success then
-                    spans.Add(Documents.Run(m.Groups["bold"].Value, FontWeight = FontWeight.Bold))
-                else
-                    let block = m.Groups["block"]
-                    if block.Success && m.Groups["lang"].Length > 0 then add (m.Groups["lang"].Value + "\n")
-                    let code = if block.Success then block.Value else m.Groups["code"].Value
-                    spans.Add(Documents.Run(code, FontFamily = FontFamily("monospace"), Background = SolidColorBrush(Color.Parse "#225F82CC")))
-                pos <- m.Index + m.Length
-            add (value.Substring pos)
-            label.Inlines <- spans
+        let spans = Documents.InlineCollection()
+        for span in ReplyMarkup.parse value do
+            let run = Documents.Run(span.Text)
+            if span.Heading > 0 then
+                run.FontSize <- [| 15.; 25.; 22.; 20.; 18.; 17.; 16. |][span.Heading]
+                run.FontWeight <- FontWeight.Bold
+            match span.Style with
+            | ReplyMarkup.Strong -> run.FontWeight <- FontWeight.Bold
+            | ReplyMarkup.Emphasis -> run.FontStyle <- FontStyle.Italic
+            | ReplyMarkup.StrongEmphasis ->
+                run.FontWeight <- FontWeight.Bold
+                run.FontStyle <- FontStyle.Italic
+            | ReplyMarkup.Code ->
+                run.FontFamily <- mono
+                run.FontSize <- 14.
+                run.Background <- codeBackground
+            | ReplyMarkup.Language ->
+                run.FontFamily <- mono
+                run.FontSize <- 12.
+                run.FontWeight <- FontWeight.SemiBold
+            | ReplyMarkup.Plain -> ()
+            spans.Add run
+        label.Text <- null
+        label.Inlines <- spans
 
     let private render (action: RemoteActionViewModel) =
         let rec build widget : Control =
@@ -114,6 +117,25 @@ module internal ExtensionPage =
         Grid.SetColumn(reset, 2)
         header.Children.Add reset
         dock Dock.Top header
+        let historyBar = Grid(ColumnDefinitions = ColumnDefinitions("*,Auto"), ColumnSpacing = 8., Margin = Thickness(0.,0.,0.,5.))
+        let picker = ComboBox(HorizontalAlignment = HorizontalAlignment.Stretch, PlaceholderText = "История чатов")
+        let remove = Button(Content = "Удалить", MinHeight = 38.)
+        Grid.SetColumn(remove, 1)
+        historyBar.Children.Add picker
+        historyBar.Children.Add remove
+        if layout.Chat.IsSome then dock Dock.Top historyBar
+        let mutable options: PluginChat list = []
+        let mutable updating = false
+        let syncPicker () =
+            if layout.Chat.IsSome then
+                updating <- true
+                options <- action.Chats.All
+                picker.ItemsSource <- options |> List.map (fun chat -> chat.Updated.LocalDateTime.ToString("dd.MM HH:mm") + "  ·  " + chat.Title)
+                picker.SelectedIndex <- options |> List.tryFindIndex ((=) action.Chats.Current) |> Option.defaultValue -1
+                historyBar.IsVisible <- not options.IsEmpty
+                remove.IsVisible <- picker.SelectedIndex >= 0
+                remove.Content <- "Удалить"
+                updating <- false
         let content = StackPanel(Spacing = 12., Margin = Thickness(0.,4.,0.,10.))
         let scroll = ScrollViewer(Content = content)
         let fields = StackPanel(Spacing = 10.)
@@ -156,10 +178,14 @@ module internal ExtensionPage =
                 tile.HorizontalAlignment <- HorizontalAlignment.Left
             content.Children.Add tile
             label
+        let mutable visibleTurns = 20
+        let earlier = Button(Content = "Показать предыдущие сообщения", HorizontalAlignment = HorizontalAlignment.Center)
         let rebuild () =
+            syncPicker ()
             if prompt.IsSome then
                 content.Children.Clear()
-                if action.Turns.Count = 0 then
+                let turns = action.Turns
+                if turns.IsEmpty then
                     let empty = StackPanel(Spacing = 8., Margin = Thickness(8.,45.,8.,12.))
                     let intro = text "Чем могу помочь?"
                     intro.FontSize <- 24.
@@ -169,7 +195,8 @@ module internal ExtensionPage =
                     hint.Classes.Add "muted"
                     empty.Children.Add hint
                     content.Children.Add empty
-                for q, run in action.Turns do
+                if turns.Length > visibleTurns then content.Children.Add earlier
+                for q, run in turns |> List.skip (max 0 (turns.Length - visibleTurns)) do
                     bubble true q |> ignore
                     result <- bubble false run.Output
                     if not run.IsRunning && not run.Failed then formatReply result run.Output
@@ -178,6 +205,11 @@ module internal ExtensionPage =
                 result <- bubble false ""
             follow <- true
             scroll.ScrollToEnd()
+        earlier.Click.Add(fun _ ->
+            visibleTurns <- visibleTurns + 20
+            rebuild ()
+            follow <- false
+            scroll.ScrollToHome())
         let refresh () =
             let busy = active |> Option.exists _.IsRunning
             match active with
@@ -188,6 +220,8 @@ module internal ExtensionPage =
                 if not busy && not run.Failed && prompt.IsSome && value <> "" then formatReply result value
                 status.Text <- if busy then "Выполняется…" elif run.Failed then "Выполнение прервано" else ""
             | None -> status.Text <- ""
+            if prompt.IsSome && action.Chats.Warning <> "" then status.Text <- action.Chats.Warning
+            historyBar.IsEnabled <- not busy
             status.IsVisible <- not (String.IsNullOrEmpty status.Text)
             fields.IsEnabled <- not busy
             submit.IsVisible <- not busy
@@ -208,12 +242,29 @@ module internal ExtensionPage =
                     status.IsVisible <- true
         submit.Click.Add(fun _ -> send ())
         cancel.Click.Add(fun _ -> active |> Option.iter _.Cancel())
-        reset.Click.Add(fun _ ->
-            action.Turns.Clear()
-            active <- None
+        let switchChat () =
+            visibleTurns <- 20
+            active <- action.Turns |> List.tryLast |> Option.map snd
             draft.Text <- ""
             rebuild ()
-            refresh ())
+            refresh ()
+        reset.Click.Add(fun _ ->
+            action.Chats.New()
+            switchChat ())
+        picker.SelectionChanged.Add(fun _ ->
+            let index = picker.SelectedIndex
+            if not updating && index >= 0 && index < options.Length && options[index] <> action.Chats.Current then
+                action.Chats.Open options[index]
+                switchChat ())
+        remove.Click.Add(fun _ ->
+            if string remove.Content = "Удалить" then remove.Content <- "Подтвердить"
+            else
+                try
+                    action.Chats.DeleteCurrent()
+                    switchChat ()
+                with _ ->
+                    status.Text <- "Не удалось удалить диалог"
+                    status.IsVisible <- true)
         draft.AddHandler(InputElement.KeyDownEvent, EventHandler<KeyEventArgs>(fun _ e ->
             if not (OperatingSystem.IsAndroid() || OperatingSystem.IsIOS()) && e.Key = Key.Enter && e.KeyModifiers = KeyModifiers.None then
                 e.Handled <- true

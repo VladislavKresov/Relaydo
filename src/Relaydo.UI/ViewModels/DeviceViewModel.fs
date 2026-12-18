@@ -88,7 +88,7 @@ type ActionFieldViewModel(name: string, value: JsonNode, options: string list) =
 
 type RemoteActionViewModel(service: AutomationService, deviceId: string, action: ExtensionAction, actions: ExtensionAction list) as this =
     inherit ViewModelBase()
-    let turns = ResizeArray<string * ActionRun>()
+    let chats = lazy (service.Chats(deviceId, action.Key))
     let rule = service.Rule(deviceId, action.Key)
     let mutable input = rule |> Option.map snd |> Option.defaultValue action.Example
     let mutable output = ""
@@ -140,7 +140,8 @@ type RemoteActionViewModel(service: AutomationService, deviceId: string, action:
     member _.HasLayout = layout.IsSome
     member _.ShowAutomation = layout |> Option.forall (fun screen -> screen.Chat.IsNone)
     member _.Title = action.Title
-    member _.Turns = turns
+    member _.Chats = chats.Value
+    member _.Turns = chats.Value.Current.Turns
     member _.SubmitLayout() =
         match layout |> Option.bind _.Chat with
         | None -> service.Start(deviceId, action, parameters ())
@@ -149,12 +150,11 @@ type RemoteActionViewModel(service: AutomationService, deviceId: string, action:
             let question = prompt.Text
             if String.IsNullOrWhiteSpace question then invalidOp "Введите сообщение"
             let history =
-                [ for q, run in turns do
+                [ for q, run in this.Turns |> List.rev |> List.truncate 20 |> List.rev do
                     if not run.IsRunning && not run.Failed then yield q, run.Output ]
             let payload = ExtensionLayout.withHistory (parameters ()) history
             let run = service.Start(deviceId, action, payload)
-            turns.Add(question, run)
-            if turns.Count > 20 then turns.RemoveAt 0
+            chats.Value.Record(question, run)
             prompt.Text <- ""
             run
     member _.CurrentRun = service.Find(deviceId, action.Key)
