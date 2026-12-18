@@ -30,6 +30,7 @@
     <Compile Include="Extensions.fs" />
     <Compile Include="ExtensionLayout.fs" />
     <Compile Include="PluginChats.fs" />
+    <Compile Include="SharedChats.fs" />
     <Compile Include="Automations.fs" />
     <Compile Include="AppRuntime.fs" />
   </ItemGroup>

@@ -70,6 +70,14 @@ type RelayPairingRequestViewModel(request: RelayPairingRequest, reply: Guid -> b
 type MainViewModel(runtime: AppRuntime option) as this =
     inherit ViewModelBase()
 
+    let localApps =
+        [ match runtime with
+          | Some rt ->
+              let actions = rt.Extensions.Actions
+              for action in actions do
+                  if ExtensionLayout.tryRead action |> Option.bind _.Chat |> Option.isSome then
+                      yield RemoteActionViewModel(rt.Automations, rt.Node.DeviceId, action, actions)
+          | None -> () ]
     let paired = ObservableCollection<PeerItemViewModel>()
     let nearby = ObservableCollection<NearbyItemViewModel>()
     let relayed = ObservableCollection<RelayedDeviceViewModel>()
@@ -493,6 +501,8 @@ type MainViewModel(runtime: AppRuntime option) as this =
 
     member _.HasTransfers = transfersVm.IsSome
     member _.HasSharedFolders = runtime |> Option.exists (fun r -> r.SharedFolders.IsSome)
+    member _.LocalApps = localApps
+    member _.HasLocalApps = not localApps.IsEmpty
     member _.PluginItems = pluginItems
     member _.ExtensionSummary =
         match runtime with

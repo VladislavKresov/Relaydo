@@ -52,7 +52,18 @@ type ActionGrantViewModel(runtime: AppRuntime, deviceId: string, action: Extensi
     inherit ViewModelBase()
 
     member _.Label = $"{action.Id} · {action.Title}"
-    member _.Refresh() = this.Notify(nameof this.Allowed)
+    member _.IsChat = ExtensionLayout.tryRead action |> Option.bind _.Chat |> Option.isSome
+    member _.Refresh() =
+        this.Notify(nameof this.Allowed)
+        this.Notify(nameof this.Shared)
+    member _.Shared
+        with get () =
+            runtime.Peers.TryFind deviceId
+            |> Option.exists (fun peer -> peer.ExtensionGrants.Contains action.HistoryKey)
+        and set value =
+            try runtime.Extensions.SetShared(deviceId, action, value)
+            with ex -> report ex.Message
+            this.Refresh()
     member _.Allowed
         with get () =
             runtime.Peers.TryFind deviceId
@@ -60,7 +71,7 @@ type ActionGrantViewModel(runtime: AppRuntime, deviceId: string, action: Extensi
         and set value =
             try runtime.Extensions.SetAllowed(deviceId, action, value)
             with ex -> report ex.Message
-            this.Notify(nameof this.Allowed)
+            this.Refresh()
 
 type ActionFieldViewModel(name: string, value: JsonNode, options: string list) =
     inherit ViewModelBase()
@@ -136,6 +147,19 @@ type RemoteActionViewModel(service: AutomationService, deviceId: string, action:
 
     member _.Label = $"{action.Id} · {action.Title}"
     member _.Descriptor = action
+    member _.IsHost = service.IsHost deviceId
+    member _.Shared = (service.IsHost deviceId || action.Shared) && (layout |> Option.bind _.Chat).IsSome
+    member _.CanOpenPrivate = action.Shared && not (service.IsHost deviceId) && (layout |> Option.bind _.Chat).IsSome
+    member _.PrivateCopy() = RemoteActionViewModel(service, deviceId, { action with Shared = false }, actions)
+    member _.RequestAsync(op, id, count, question, before) =
+        let input =
+            if op = "send" then
+                let field, _ = layout.Value.Chat.Value
+                let values = JsonNode.Parse(parameters ()) |> nonNull
+                values[field] <- JsonValue.Create(question: string)
+                values.ToJsonString()
+            else ""
+        service.Shared.RequestAsync(deviceId, action, op, id, count, input, before)
     member _.Layout = layout
     member _.HasLayout = layout.IsSome
     member _.ShowAutomation = layout |> Option.forall (fun screen -> screen.Chat.IsNone)

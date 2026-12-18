@@ -165,7 +165,7 @@ module internal ExtensionPage =
         dock Dock.Bottom footer
         page.Children.Add scroll
         let timer = DispatcherTimer(Interval = TimeSpan.FromMilliseconds 100.)
-        let mutable active = if prompt.IsSome then action.Turns |> Seq.tryLast |> Option.map snd else action.CurrentRun
+        let mutable active = if action.Shared then None elif prompt.IsSome then action.Turns |> Seq.tryLast |> Option.map snd else action.CurrentRun
         let mutable result = SelectableTextBlock()
         let mutable follow = true
         let bubble outgoing value =
@@ -178,106 +178,241 @@ module internal ExtensionPage =
                 tile.HorizontalAlignment <- HorizontalAlignment.Left
             content.Children.Add tile
             label
-        let mutable visibleTurns = 20
-        let earlier = Button(Content = "Показать предыдущие сообщения", HorizontalAlignment = HorizontalAlignment.Center)
-        let rebuild () =
-            syncPicker ()
-            if prompt.IsSome then
-                content.Children.Clear()
-                let turns = action.Turns
-                if turns.IsEmpty then
-                    let empty = StackPanel(Spacing = 8., Margin = Thickness(8.,45.,8.,12.))
-                    let intro = text "Чем могу помочь?"
-                    intro.FontSize <- 24.
-                    intro.FontWeight <- FontWeight.SemiBold
-                    empty.Children.Add intro
-                    let hint = text ("Диалог ведётся через " + device + ".")
-                    hint.Classes.Add "muted"
-                    empty.Children.Add hint
-                    content.Children.Add empty
-                if turns.Length > visibleTurns then content.Children.Add earlier
-                for q, run in turns |> List.skip (max 0 (turns.Length - visibleTurns)) do
-                    bubble true q |> ignore
-                    result <- bubble false run.Output
-                    if not run.IsRunning && not run.Failed then formatReply result run.Output
-            elif active.IsSome then
-                if content.Children.Count > 1 then content.Children.RemoveAt 1
-                result <- bubble false ""
-            follow <- true
-            scroll.ScrollToEnd()
-        earlier.Click.Add(fun _ ->
-            visibleTurns <- visibleTurns + 20
-            rebuild ()
-            follow <- false
-            scroll.ScrollToHome())
-        let refresh () =
-            let busy = active |> Option.exists _.IsRunning
-            match active with
-            | Some run ->
-                let value = run.Output
-                let shown = if value <> "" then value elif busy then "…" else "Нет ответа"
-                if result.Text <> shown then result.Text <- shown
-                if not busy && not run.Failed && prompt.IsSome && value <> "" then formatReply result value
-                status.Text <- if busy then "Выполняется…" elif run.Failed then "Выполнение прервано" else ""
-            | None -> status.Text <- ""
-            if prompt.IsSome && action.Chats.Warning <> "" then status.Text <- action.Chats.Warning
-            historyBar.IsEnabled <- not busy
-            status.IsVisible <- not (String.IsNullOrEmpty status.Text)
-            fields.IsEnabled <- not busy
-            submit.IsVisible <- not busy
-            cancel.IsVisible <- busy
-            reset.IsEnabled <- not busy
-            if not busy then timer.Stop()
-        let send () =
-            if submit.IsVisible then
-                try
-                    prompt |> Option.iter (fun f -> f.Text <- draft.Text |> Option.ofObj |> Option.defaultValue "")
-                    active <- Some(action.SubmitLayout())
-                    draft.Text <- ""
-                    rebuild ()
-                    timer.Start()
-                    refresh ()
-                with ex ->
-                    status.Text <- ex.Message
-                    status.IsVisible <- true
-        submit.Click.Add(fun _ -> send ())
-        cancel.Click.Add(fun _ -> active |> Option.iter _.Cancel())
-        let switchChat () =
-            visibleTurns <- 20
-            active <- action.Turns |> List.tryLast |> Option.map snd
-            draft.Text <- ""
-            rebuild ()
-            refresh ()
-        reset.Click.Add(fun _ ->
-            action.Chats.New()
-            switchChat ())
-        picker.SelectionChanged.Add(fun _ ->
-            let index = picker.SelectedIndex
-            if not updating && index >= 0 && index < options.Length && options[index] <> action.Chats.Current then
-                action.Chats.Open options[index]
-                switchChat ())
-        remove.Click.Add(fun _ ->
-            if string remove.Content = "Удалить" then remove.Content <- "Подтвердить"
-            else
-                try
-                    action.Chats.DeleteCurrent()
-                    switchChat ()
-                with _ ->
-                    status.Text <- "Не удалось удалить диалог"
-                    status.IsVisible <- true)
+        let mutable sendMessage = ignore
         draft.AddHandler(InputElement.KeyDownEvent, EventHandler<KeyEventArgs>(fun _ e ->
             if not (OperatingSystem.IsAndroid() || OperatingSystem.IsIOS()) && e.Key = Key.Enter && e.KeyModifiers = KeyModifiers.None then
                 e.Handled <- true
-                send ()), Interactivity.RoutingStrategies.Tunnel)
+                sendMessage ()), Interactivity.RoutingStrategies.Tunnel)
         scroll.ScrollChanged.Add(fun e ->
             if e.ExtentDelta.Y <> 0. && follow then scroll.ScrollToEnd()
             elif e.OffsetDelta.Y <> 0. then follow <- scroll.Extent.Height - scroll.Viewport.Height - scroll.Offset.Y < 25.)
-        timer.Tick.Add(fun _ -> refresh ())
-        page.AttachedToVisualTree.Add(fun _ ->
-            timer.Start()
-            refresh ())
-        page.DetachedFromVisualTree.Add(fun _ ->
-            timer.Stop()
-            prompt |> Option.iter (fun field -> field.Text <- draft.Text |> Option.ofObj |> Option.defaultValue ""))
-        rebuild ()
+        if action.Shared then
+            origin.Text <- device + "  ·  Общие чаты"
+            let mutable selected = Guid.Empty
+            let mutable count = 0
+            let mutable offset = 0
+            let mutable busy = false
+            let mutable pending = false
+            let mutable revision = 0
+            let mutable attached = false
+            let mutable entries: (Guid * string) list = []
+            let preceding = Button(Content = "Предыдущие сообщения", HorizontalAlignment = HorizontalAlignment.Center)
+            let latest = Button(Content = "К последним сообщениям", HorizontalAlignment = HorizontalAlignment.Center)
+            let mutable browsing = false
+            let setStatus value =
+                status.Text <- value
+                status.IsVisible <- not (String.IsNullOrEmpty value)
+            let controls () =
+                reset.IsEnabled <- not pending
+                picker.IsEnabled <- not pending
+                remove.IsVisible <- selected <> Guid.Empty && action.IsHost
+                remove.IsEnabled <- not busy && not pending
+                fields.IsEnabled <- not busy
+                submit.IsVisible <- not busy
+                submit.IsEnabled <- not pending
+                cancel.IsEnabled <- not pending
+            let updatePicker items =
+                updating <- true
+                if entries <> items then
+                    entries <- items
+                    picker.ItemsSource <- entries |> List.map snd
+                picker.SelectedIndex <- entries |> List.tryFindIndex (fun (id, _) -> id = selected) |> Option.defaultValue -1
+                historyBar.IsVisible <- not entries.IsEmpty
+                updating <- false
+            let show (data: SharedPage) =
+                content.Children.Clear()
+                offset <- data.Earlier
+                if offset > 0 then content.Children.Add preceding
+                if data.Turns.IsEmpty then
+                    let empty = StackPanel(Spacing = 8., Margin = Thickness(8.,40.,8.,12.))
+                    let intro = text "Новый общий чат"
+                    intro.FontWeight <- FontWeight.SemiBold
+                    intro.FontSize <- 23.
+                    empty.Children.Add intro
+                    let hint = text "Переписка хранится на компьютере с плагином. Её видят устройства с доступом к общей истории."
+                    hint.Classes.Add "muted"
+                    empty.Children.Add hint
+                    content.Children.Add empty
+                for turn in data.Turns do
+                    bubble true turn.Question |> ignore
+                    result <- bubble false (if turn.Answer = "" then "…" else turn.Answer)
+                    if not turn.Running && not turn.Failed && turn.Answer <> "" then formatReply result turn.Answer
+                if browsing then content.Children.Add latest
+                follow <- not browsing
+                if follow then scroll.ScrollToEnd() else scroll.ScrollToHome()
+            let request op id =
+                if not pending then
+                    // A user action supersedes a slow background refresh.
+                    revision <- revision + 1
+                    let current = revision
+                    timer.Stop()
+                    let previous = selected
+                    let wasBusy = busy
+                    let question = draft.Text |> Option.ofObj |> Option.defaultValue ""
+                    let background = op = "poll" || op = "stream"
+                    if not background then
+                        pending <- true
+                        controls ()
+                        setStatus "Загрузка…"
+                    task {
+                        try
+                            try
+                                let command = if op = "older" then "read" else op
+                                let! data = action.RequestAsync(command, id, count, question, if op = "older" then offset else 0)
+                                if current = revision then
+                                    let same = previous = data.Id && count = data.Count
+                                    selected <- data.Id
+                                    count <- data.Count
+                                    busy <- data.Busy
+                                    updatePicker data.Chats
+                                    if op = "send" && draft.Text = question then draft.Text <- ""
+                                    if op <> "poll" || not same || busy then
+                                        browsing <- op = "older"
+                                        if same && wasBusy && busy && op = "stream" && not data.Turns.IsEmpty then
+                                            let value = (List.last data.Turns).Answer
+                                            if value <> "" then result.Text <- value
+                                        else show data
+                                    cancel.IsVisible <- data.CanCancel
+                                    if not background || not same then remove.Content <- "Удалить"
+                                    setStatus (if data.Warning <> "" then data.Warning elif busy then "Формируется ответ…" else "")
+                            with ex ->
+                                if current = revision then
+                                    setStatus ex.Message
+                                    if op = "poll" || op = "stream" then
+                                        content.Children.Clear()
+                                        updatePicker []
+                                        selected <- Guid.Empty
+                                        count <- 0
+                                        busy <- false
+                                        cancel.IsVisible <- false
+                        finally
+                            if current = revision then
+                                pending <- false
+                                controls ()
+                                timer.Interval <- TimeSpan.FromMilliseconds(if busy then 350. else 4000.)
+                                if attached && not browsing then timer.Start()
+                    } |> ignore
+            sendMessage <- fun () ->
+                if not busy && not pending then
+                    if String.IsNullOrWhiteSpace draft.Text then setStatus "Введите сообщение"
+                    else request "send" selected
+            submit.Click.Add(fun _ -> sendMessage ())
+            cancel.Click.Add(fun _ -> request "cancel" selected)
+            reset.Click.Add(fun _ ->
+                draft.Text <- ""
+                request "read" Guid.Empty)
+            picker.SelectionChanged.Add(fun _ ->
+                let i = picker.SelectedIndex
+                if not updating && i >= 0 && i < entries.Length && fst entries[i] <> selected then
+                    draft.Text <- ""
+                    request "read" (fst entries[i]))
+            remove.Click.Add(fun _ ->
+                if string remove.Content = "Удалить" then remove.Content <- "Удалить для всех?"
+                else request "delete" selected)
+            preceding.Click.Add(fun _ -> request "older" selected)
+            latest.Click.Add(fun _ -> request "read" selected)
+            timer.Tick.Add(fun _ -> request (if busy then "stream" else "poll") selected)
+            page.AttachedToVisualTree.Add(fun _ ->
+                attached <- true
+                request "latest" Guid.Empty)
+            page.DetachedFromVisualTree.Add(fun _ ->
+                attached <- false
+                timer.Stop())
+        else
+            let mutable visibleTurns = 20
+            let earlier = Button(Content = "Показать предыдущие сообщения", HorizontalAlignment = HorizontalAlignment.Center)
+            let rebuild () =
+                syncPicker ()
+                if prompt.IsSome then
+                    content.Children.Clear()
+                    let turns = action.Turns
+                    if turns.IsEmpty then
+                        let empty = StackPanel(Spacing = 8., Margin = Thickness(8.,45.,8.,12.))
+                        let intro = text "Чем могу помочь?"
+                        intro.FontSize <- 24.
+                        intro.FontWeight <- FontWeight.SemiBold
+                        empty.Children.Add intro
+                        let hint = text ("Диалог ведётся через " + device + ".")
+                        hint.Classes.Add "muted"
+                        empty.Children.Add hint
+                        content.Children.Add empty
+                    if turns.Length > visibleTurns then content.Children.Add earlier
+                    for q, run in turns |> List.skip (max 0 (turns.Length - visibleTurns)) do
+                        bubble true q |> ignore
+                        result <- bubble false run.Output
+                        if not run.IsRunning && not run.Failed then formatReply result run.Output
+                elif active.IsSome then
+                    if content.Children.Count > 1 then content.Children.RemoveAt 1
+                    result <- bubble false ""
+                follow <- true
+                scroll.ScrollToEnd()
+            earlier.Click.Add(fun _ ->
+                visibleTurns <- visibleTurns + 20
+                rebuild ()
+                follow <- false
+                scroll.ScrollToHome())
+            let refresh () =
+                let busy = active |> Option.exists _.IsRunning
+                match active with
+                | Some run ->
+                    let value = run.Output
+                    let shown = if value <> "" then value elif busy then "…" else "Нет ответа"
+                    if result.Text <> shown then result.Text <- shown
+                    if not busy && not run.Failed && prompt.IsSome && value <> "" then formatReply result value
+                    status.Text <- if busy then "Выполняется…" elif run.Failed then "Выполнение прервано" else ""
+                | None -> status.Text <- ""
+                if prompt.IsSome && action.Chats.Warning <> "" then status.Text <- action.Chats.Warning
+                historyBar.IsEnabled <- not busy
+                status.IsVisible <- not (String.IsNullOrEmpty status.Text)
+                fields.IsEnabled <- not busy
+                submit.IsVisible <- not busy
+                cancel.IsVisible <- busy
+                reset.IsEnabled <- not busy
+                if not busy then timer.Stop()
+            let send () =
+                if submit.IsVisible then
+                    try
+                        prompt |> Option.iter (fun f -> f.Text <- draft.Text |> Option.ofObj |> Option.defaultValue "")
+                        active <- Some(action.SubmitLayout())
+                        draft.Text <- ""
+                        rebuild ()
+                        timer.Start()
+                        refresh ()
+                    with ex ->
+                        status.Text <- ex.Message
+                        status.IsVisible <- true
+            submit.Click.Add(fun _ -> send ())
+            cancel.Click.Add(fun _ -> active |> Option.iter _.Cancel())
+            let switchChat () =
+                visibleTurns <- 20
+                active <- action.Turns |> List.tryLast |> Option.map snd
+                draft.Text <- ""
+                rebuild ()
+                refresh ()
+            reset.Click.Add(fun _ ->
+                action.Chats.New()
+                switchChat ())
+            picker.SelectionChanged.Add(fun _ ->
+                let index = picker.SelectedIndex
+                if not updating && index >= 0 && index < options.Length && options[index] <> action.Chats.Current then
+                    action.Chats.Open options[index]
+                    switchChat ())
+            remove.Click.Add(fun _ ->
+                if string remove.Content = "Удалить" then remove.Content <- "Подтвердить"
+                else
+                    try
+                        action.Chats.DeleteCurrent()
+                        switchChat ()
+                    with _ ->
+                        status.Text <- "Не удалось удалить диалог"
+                        status.IsVisible <- true)
+            timer.Tick.Add(fun _ -> refresh ())
+            page.AttachedToVisualTree.Add(fun _ ->
+                timer.Start()
+                refresh ())
+            page.DetachedFromVisualTree.Add(fun _ ->
+                timer.Stop()
+                prompt |> Option.iter (fun field -> field.Text <- draft.Text |> Option.ofObj |> Option.defaultValue ""))
+            rebuild ()
+            sendMessage <- send
         page

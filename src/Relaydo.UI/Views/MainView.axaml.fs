@@ -193,10 +193,12 @@ type MainView() as this =
 
         this.AddHandler(Button.ClickEvent, EventHandler<Interactivity.RoutedEventArgs>(fun _ args ->
             match args.Source, device () with
-            | (:? Button as button), Some peer when button.Classes.Contains "openApp" ->
+            | (:? Button as button), peer when button.Classes.Contains "openApp" || button.Classes.Contains "openPrivate" ->
                 match button.DataContext with
                 | :? RemoteActionViewModel as action when action.HasLayout ->
-                    panel.Child <- ExtensionPage.create peer.Name action closeExtension
+                    let title = if action.IsHost then "Этот компьютер" else peer |> Option.map _.Name |> Option.defaultValue ""
+                    let app = if button.Classes.Contains "openPrivate" then action.PrivateCopy() else action
+                    panel.Child <- ExtensionPage.create title app closeExtension
                     panel.IsVisible <- true
                     shellView.IsVisible <- false
                     args.Handled <- true

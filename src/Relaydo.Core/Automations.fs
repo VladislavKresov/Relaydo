@@ -41,18 +41,18 @@ type AutomationService(node: Node, api: ExtensionService, directory: string, log
         use document = JsonDocument.Parse result
         appendValue run false document.RootElement
 
-    let stream device action input (run: ActionRun) (onFrame: string -> Task) =
+    let streamWith (invoke: string -> Task<string>) (action: ExtensionAction) input (run: ActionRun) (onFrame: string -> Task) =
         task {
             let start = JsonObject()
             start["op"] <- JsonValue.Create "start"
             start["input"] <- JsonNode.Parse(input: string)
-            let! response = api.InvokeAsync(device, action, start.ToJsonString())
+            let! response = invoke (start.ToJsonString())
             let id = ((JsonNode.Parse(response) |> nonNull).AsObject())["job"] |> nonNull
             let request (op: string) =
                 let body = JsonObject()
                 body["op"] <- JsonValue.Create op
                 body["job"] <- id.DeepClone()
-                api.InvokeAsync(device, action, body.ToJsonString())
+                invoke (body.ToJsonString())
             let mutable running = true
             try
                 while running && not run.Cancelled do
@@ -76,6 +76,15 @@ type AutomationService(node: Node, api: ExtensionService, directory: string, log
                         with _ -> ()
                     } |> ignore
         }
+
+    let stream device action =
+        streamWith (fun input -> api.InvokeAsync(device, action, input)) action
+
+    let shared =
+        SharedChats(node, api, directory, fun caller action input run ->
+            let invoke body =
+                api.InvokeHostedAsync(caller, action, body)
+            streamWith invoke action input run (fun _ -> Task.CompletedTask))
 
     let launch device (action: ExtensionAction) (work: ActionRun -> Task<unit>) =
         let run = ActionRun()
@@ -157,6 +166,9 @@ type AutomationService(node: Node, api: ExtensionService, directory: string, log
                 for KeyValue((owner, _), run) in runs do
                     if owner = device then run.Cancel()))
 
+    member _.Shared = shared
+    member _.IsHost device = node.DeviceId = device
+
     member _.Chats(device, key) =
         let generation = pairing device
         if generation = "" then invalidOp "Устройство не спарено"
@@ -204,6 +216,7 @@ type AutomationService(node: Node, api: ExtensionService, directory: string, log
         | _ -> ()
 
     member _.Stop() =
+        shared.Stop()
         connected.Dispose()
         disconnected.Dispose()
         lock gate (fun () ->

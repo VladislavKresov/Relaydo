@@ -138,6 +138,23 @@
                             </Grid>
                         </Border>
 
+                        <StackPanel Spacing="8" IsVisible="{Binding HasLocalApps}">
+                            <TextBlock Classes="section" Text="Приложения на этом устройстве" />
+                            <ItemsControl ItemsSource="{Binding LocalApps}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:RemoteActionViewModel">
+                                        <Button Classes="openApp accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                                Padding="16,12" Margin="0,0,0,4">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
+                                                <TextBlock Grid.Column="1" Text="Открыть чат  →" />
+                                            </Grid>
+                                        </Button>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+
                         <!-- Paired devices -->
                         <Grid ColumnDefinitions="*,Auto">
                             <TextBlock Text="Мои устройства" Classes="section" />
@@ -332,6 +349,7 @@
                                                                 <TextBlock Grid.Column="1" Text="→" FontSize="20" />
                                                             </Grid>
                                                         </Button>
+                                                        <Button Classes="openPrivate" Content="Личные чаты на этом устройстве" IsVisible="{Binding CanOpenPrivate}" Margin="0,6,0,0" />
                                                         <StackPanel Spacing="6" IsVisible="{Binding !HasLayout}">
                                                             <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
                                                             <ItemsControl ItemsSource="{Binding Fields}">
@@ -435,9 +453,15 @@
                                         <ItemsControl ItemsSource="{Binding ActionGrants}">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="vm:ActionGrantViewModel">
-                                                    <CheckBox IsChecked="{Binding Allowed, Mode=TwoWay}">
-                                                        <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
-                                                    </CheckBox>
+                                                    <StackPanel>
+                                                        <CheckBox IsChecked="{Binding Allowed, Mode=TwoWay}">
+                                                            <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                                                        </CheckBox>
+                                                        <CheckBox Margin="20,0,0,4" IsVisible="{Binding IsChat}" IsEnabled="{Binding Allowed}"
+                                                                  IsChecked="{Binding Shared, Mode=TwoWay}">
+                                                            <TextBlock Text="Читать и продолжать все общие чаты этого плагина" TextWrapping="Wrap" />
+                                                        </CheckBox>
+                                                    </StackPanel>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>

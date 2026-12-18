@@ -112,7 +112,7 @@ let ``revoking an action cancels a running call and isolates its errors`` () =
         use client = new TestNode(clientDir.Path, "Terminal")
         let entered = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
         let cancelled = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
-        let action = { Id = "demo.wait"; Title = "Wait"; Revision = String('a',64); Example = "{}"; Mode = "call"; Choices = "{}"; Ui = "{}" }
+        let action = { Id = "demo.wait"; Title = "Wait"; Revision = String('a',64); Example = "{}"; Mode = "call"; Choices = "{}"; Ui = "{}"; Shared = false }
         let handler =
             { new IExtensionAction with
                 member _.Descriptor = action
@@ -206,9 +206,13 @@ let ``streams and event rules deliver data and stop after revocation`` (viaRelay
                 for part in ["При"; "вет\n"; "\"мир\" "; @"C:\new\code"; " 🎉"] do do! emit.Invoke(JsonValue.Create part)
             }))
         let ui = JsonNode.Parse("""{"version":1,"children":[],"chat":{"bind":"prompt","placeholder":"Спросить"},"submit":"Send"}""") |> nonNull
-        service.AddStream("chat", "Chat", JsonNode.Parse("""{"prompt":""}"""), StreamHandler(fun _ emit _ ->
+        service.AddStream("chat", "Chat", JsonNode.Parse("""{"prompt":""}"""), StreamHandler(fun call emit _ ->
             task {
-                for part in ["Доб";"рый "; "день!"] do do! emit.Invoke(JsonValue.Create part)
+                if call.Input.GetProperty("prompt").GetString() = "Continue" then
+                    let messages = call.Input.GetProperty("history")
+                    do! emit.Invoke(JsonValue.Create(messages[0].GetProperty("content").GetString()))
+                else
+                    for part in ["Доб";"рый "; "день!"] do do! emit.Invoke(JsonValue.Create part)
             }), ui = ui.AsObject())
         let running = service.RunAsync(hostDir.Path, freePort (), stop.Token)
         let until = waitUntil "extension operation" (TimeSpan.FromSeconds 8.)
@@ -244,6 +248,47 @@ let ``streams and event rules deliver data and stop after revocation`` (viaRelay
             do! until (fun () -> not response.IsRunning)
             Assert.False(response.Failed)
             Assert.Equal("Добрый день!", response.Output)
+            let hostEngine = AutomationService(host.Node, api, hostDir.Path, testLoggerFactory.CreateLogger "host")
+            let request (owner: AutomationService) op id count input =
+                owner.Shared.RequestAsync(host.Id, chat, op, id, count, input, 0)
+            let read owner id = request owner "read" id 0 ""
+            let waitReply owner id =
+                task {
+                    let mutable page = Unchecked.defaultof<SharedPage>
+                    for _ in 1..100 do
+                        if obj.ReferenceEquals(page,null) || page.Busy then
+                            do! Task.Delay 40
+                            let! data = read owner id
+                            page <- data
+                    Assert.False(page.Busy)
+                    return page
+                }
+            let! created = request hostEngine "send" Guid.Empty 0 """{"prompt":"Первый вопрос"}"""
+            let! local = waitReply hostEngine created.Id
+            Assert.Equal("Добрый день!", local.Turns.Head.Answer)
+            Assert.False(chat.Shared)
+            let! denied = Assert.ThrowsAsync<RpcException>(fun () -> read engine created.Id :> Task)
+            Assert.Equal(Relaydo.Protocol.RpcStatus.Forbidden, denied.Status)
+            api.SetShared(client.Id, chat, true)
+            let! refreshed = terminal.ListAsync host.Id
+            Assert.True((refreshed |> List.find (fun a -> a.Title = "Chat")).Shared)
+            let! remote = request engine "latest" Guid.Empty 0 ""
+            Assert.Equal(created.Id, remote.Id)
+            let! _ = request engine "send" remote.Id 1 """{"prompt":"Continue"}"""
+            let! _ = Assert.ThrowsAsync<RpcException>(fun () -> request engine "send" remote.Id 1 """{"prompt":"stale"}""" :> Task)
+            let! continued = waitReply hostEngine remote.Id
+            Assert.Equal(2, continued.Count)
+            Assert.Equal("Первый вопрос", continued.Turns[1].Answer)
+            let! _ = Assert.ThrowsAsync<RpcException>(fun () -> request engine "delete" remote.Id 2 "" :> Task)
+            api.SetShared(client.Id, chat, false)
+            let! _ = Assert.ThrowsAsync<RpcException>(fun () -> read engine remote.Id :> Task)
+            hostEngine.Stop()
+            let restored = AutomationService(host.Node, api, hostDir.Path, testLoggerFactory.CreateLogger "restored")
+            let! saved = waitReply restored remote.Id
+            Assert.Equal(2, saved.Count)
+            let! deleted = request restored "delete" remote.Id 2 ""
+            Assert.Empty deleted.Chats
+            restored.Stop()
             let legacy = engine.Start(host.Id, actions |> List.find (fun a -> a.Title = "Legacy"), "{}")
             do! until (fun () -> not legacy.IsRunning)
             Assert.Equal("Привет\n\"мир\" C:\\new\\code 🎉", legacy.Output)
@@ -275,7 +320,7 @@ let ``a saved connection trigger fires once after terminal restart`` () =
         let mutable calls = 0
         let descriptor =
             { Id = "demo.connect"; Title = "Connect"; Revision = String('b', 64)
-              Example = "{}"; Mode = "call"; Choices = "{}"; Ui = "{}" }
+              Example = "{}"; Mode = "call"; Choices = "{}"; Ui = "{}"; Shared = false }
         let handler =
             { new IExtensionAction with
                 member _.Descriptor = descriptor
@@ -324,6 +369,7 @@ let ``extension widgets bind only declared fields once and reject executable con
     let action =
         { Id = "demo.form"; Title = "Demo"; Revision = String('a',64); Example = """{"name":"","enabled":true}"""
           Mode = "call"; Choices = "{}"
+          Shared = false
           Ui = """{"version":1,"submit":"Run","children":[{"type":"section","label":"A","children":[{"type":"row","children":[{"type":"field","bind":"name","label":"Name"},{"type":"field","bind":"enabled","label":"Enabled"}]}]}]}""" }
     Assert.True((ExtensionLayout.tryRead action).IsSome)
     for ui in [ action.Ui.Replace("enabled","name"); action.Ui.Replace("enabled","other")

@@ -18,7 +18,9 @@ type ExtensionAction =
       Example: string
       Mode: string
       Choices: string
-      Ui: string }
+      Ui: string
+      Shared: bool }
+    member this.HistoryKey = this.Key + "/history"
     member this.Key = this.Id + "@" + this.Revision
 
 type IExtensionAction =
@@ -69,6 +71,7 @@ module private ExtensionWire =
             o["mode"] <- JsonValue.Create action.Mode
             o["choices"] <- JsonNode.Parse action.Choices
             if action.Ui <> "{}" then o["ui"] <- JsonNode.Parse action.Ui
+            if action.Shared then o["sharedChat"] <- JsonValue.Create true
             entries.Add o
         encode entries
 
@@ -81,6 +84,7 @@ module private ExtensionWire =
               yield validate { Id = field o "id"; Title = field o "title"
                                Revision = field o "revision"; Example = field o "example"
                                Mode = Json.str o "mode" |> Option.defaultValue "call"
+                               Shared = Json.bool o "sharedChat" = Some true
                                Ui = match o["ui"] with null -> "{}" | u -> u.ToJsonString()
                                Choices = match o["choices"] with null -> "{}" | c -> c.ToJsonString() } ]
 
@@ -139,7 +143,9 @@ type ExtensionService(node: Node, actions: IExtensionAction[], log: ILogger) =
         ExtensionWire.require (payload.Length = 0)
         let peer = current ctx
         catalog |> Map.toList |> List.choose (fun (key, (action, _, _)) ->
-            if peer.ExtensionGrants.Contains key then Some action else None)
+            if peer.ExtensionGrants.Contains key then
+                Some { action with Shared = peer.ExtensionGrants.Contains action.HistoryKey }
+            else None)
         |> ExtensionWire.catalog |> Task.FromResult
 
     let invoke (ctx: RpcContext) (payload: byte[]) =
@@ -209,10 +215,37 @@ type ExtensionService(node: Node, actions: IExtensionAction[], log: ILogger) =
         if not (catalog.ContainsKey action.Key) then invalidArg "action" "Unknown action"
         let updated =
             node.Peers.Update(deviceId, fun peer ->
-                let grants = if allowed then peer.ExtensionGrants.Add action.Key else peer.ExtensionGrants.Remove action.Key
+                let grants = if allowed then peer.ExtensionGrants.Add action.Key else peer.ExtensionGrants.Remove(action.Key).Remove(action.HistoryKey)
                 { peer with ExtensionGrants = grants })
         if updated.IsNone then invalidOp "Устройство не спарено"
         log.LogInformation("Access to {Action} for {Peer} set to {Allowed}", action.Id, deviceId, allowed)
+
+    member _.SetShared(deviceId, action: ExtensionAction, allowed) =
+        if not (catalog.ContainsKey action.Key) then invalidArg "action" "Unknown action"
+        let updated =
+            node.Peers.Update(deviceId, fun peer ->
+                if allowed && not (peer.ExtensionGrants.Contains action.Key) then invalidOp "Сначала разрешите плагин"
+                let grants =
+                    if allowed then peer.ExtensionGrants.Add action.HistoryKey
+                    else peer.ExtensionGrants.Remove action.HistoryKey
+                { peer with ExtensionGrants = grants })
+        if updated.IsNone then invalidOp "Устройство не спарено"
+        log.LogInformation("Shared chat grant {Action} for {Peer} set to {Allowed}", action.Id, deviceId, allowed)
+
+    /// In-process entry point. Never infer a local caller from a wire field.
+    member internal _.InvokeHostedAsync(caller, action: ExtensionAction, input: string) =
+        task {
+            let _, implementation, gate = catalog[action.Key]
+            if not (gate.Wait 0) then invalidOp "Действие уже выполняется"
+            try
+                if not (slots.Wait 0) then invalidOp "Слишком много запросов"
+                try
+                    use timeout = new CancellationTokenSource(TimeSpan.FromSeconds 10.)
+                    let! output = implementation.InvokeAsync(caller, ExtensionWire.json 32768 input, timeout.Token)
+                    return ExtensionWire.json 65536 output
+                finally slots.Release() |> ignore
+            finally gate.Release() |> ignore
+        }
 
     member _.ListAsync(deviceId) =
         task {
@@ -220,8 +253,11 @@ type ExtensionService(node: Node, actions: IExtensionAction[], log: ILogger) =
             return ExtensionWire.readCatalog bytes
         }
 
-    member _.InvokeAsync(deviceId, action, input) =
+    member this.InvokeAsync(deviceId, action, input) =
         task {
-            let! bytes = remote deviceId ExtensionWire.invokeMethod (ExtensionWire.request action input)
-            return ExtensionWire.utf8.GetString bytes |> ExtensionWire.json 65536
+            if deviceId = node.DeviceId then
+                return! this.InvokeHostedAsync(node.DeviceId, action, input)
+            else
+                let! bytes = remote deviceId ExtensionWire.invokeMethod (ExtensionWire.request action input)
+                return ExtensionWire.utf8.GetString bytes |> ExtensionWire.json 65536
         }

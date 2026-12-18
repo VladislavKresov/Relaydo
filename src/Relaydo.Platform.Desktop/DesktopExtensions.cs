@@ -110,7 +110,7 @@ public static partial class DesktopExtensions
                 throw new InvalidDataException();
             string ui = item.TryGetProperty("ui", out var layout) ? layout.GetRawText() : "{}";
             if (Encoding.UTF8.GetByteCount(ui) > 8192) throw new InvalidDataException();
-            var descriptor = new ExtensionAction($"{plugin}.{name}", title, revision, example, mode, choices, ui);
+            var descriptor = new ExtensionAction($"{plugin}.{name}", title, revision, example, mode, choices, ui, false);
             result.Add(new LocalAction(plugin, descriptor, port, pin, token));
         }
         return result.ToArray();
