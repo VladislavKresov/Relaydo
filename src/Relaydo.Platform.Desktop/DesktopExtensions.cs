@@ -108,7 +108,9 @@ public static partial class DesktopExtensions
             string choices = item.TryGetProperty("choices", out var options) ? options.GetRawText() : "{}";
             if (mode is not ("call" or "stream" or "events") || Encoding.UTF8.GetByteCount(choices) > 1024)
                 throw new InvalidDataException();
-            var descriptor = new ExtensionAction($"{plugin}.{name}", title, revision, example, mode, choices);
+            string ui = item.TryGetProperty("ui", out var layout) ? layout.GetRawText() : "{}";
+            if (Encoding.UTF8.GetByteCount(ui) > 8192) throw new InvalidDataException();
+            var descriptor = new ExtensionAction($"{plugin}.{name}", title, revision, example, mode, choices, ui);
             result.Add(new LocalAction(plugin, descriptor, port, pin, token));
         }
         return result.ToArray();

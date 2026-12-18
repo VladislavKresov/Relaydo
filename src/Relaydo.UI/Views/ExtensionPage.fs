@@ -1,0 +1,232 @@
+namespace Relaydo.Views
+
+open System
+open Avalonia
+open Avalonia.Controls
+open Avalonia.Input
+open Avalonia.Layout
+open Avalonia.Media
+open Avalonia.Threading
+open Relaydo.Core
+open Relaydo.ViewModels
+
+module internal ExtensionPage =
+    let private text (value: string) =
+        TextBlock(Text = value, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center)
+
+    let private card (content: Control) =
+        let border = Border(Child = content)
+        border.Classes.Add "card"
+        border
+
+    // Format only finished replies. No link activation or resources from message content.
+    let private markup =
+        Text.RegularExpressions.Regex(@"\x60\x60\x60(?<lang>[\w.+#-]*)\r?\n(?<block>[\s\S]*?)\x60\x60\x60|\x60(?<code>[^\x60\r\n]+)\x60|\*\*(?<bold>[^*\r\n]+)\*\*",
+                                      Text.RegularExpressions.RegexOptions.NonBacktracking)
+
+    let private formatReply (label: SelectableTextBlock) (value: string) =
+        let matches = markup.Matches value |> Seq.cast<Text.RegularExpressions.Match> |> Seq.truncate 128 |> Seq.toList
+        if not matches.IsEmpty then
+            label.Text <- null
+            let spans = Documents.InlineCollection()
+            let add (s: string) = if s.Length > 0 then spans.Add(Documents.Run(s))
+            let mutable pos = 0
+            for m in matches do
+                add (value.Substring(pos, m.Index - pos))
+                if m.Groups["bold"].Success then
+                    spans.Add(Documents.Run(m.Groups["bold"].Value, FontWeight = FontWeight.Bold))
+                else
+                    let block = m.Groups["block"]
+                    if block.Success && m.Groups["lang"].Length > 0 then add (m.Groups["lang"].Value + "\n")
+                    let code = if block.Success then block.Value else m.Groups["code"].Value
+                    spans.Add(Documents.Run(code, FontFamily = FontFamily("monospace"), Background = SolidColorBrush(Color.Parse "#225F82CC")))
+                pos <- m.Index + m.Length
+            add (value.Substring pos)
+            label.Inlines <- spans
+
+    let private render (action: RemoteActionViewModel) =
+        let rec build widget : Control =
+            match widget with
+            | Caption value -> text value
+            | Section(title, children) ->
+                let stack = StackPanel(Spacing = 10.)
+                let header = text title
+                header.FontWeight <- FontWeight.SemiBold
+                stack.Children.Add header
+                for item in children do stack.Children.Add(build item)
+                card stack
+            | Row children ->
+                let grid = Grid(ColumnSpacing = 10., RowSpacing = 8.)
+                for item in children do grid.Children.Add(build item)
+                let place width =
+                    let n = max 1 (min children.Length (int (width / 145.)))
+                    grid.ColumnDefinitions <- ColumnDefinitions(String.concat "," (List.replicate n "*"))
+                    grid.RowDefinitions <- RowDefinitions(String.concat "," (List.replicate ((children.Length+n-1)/n) "Auto"))
+                    for i in 0 .. grid.Children.Count-1 do
+                        Grid.SetColumn(grid.Children[i], i % n)
+                        Grid.SetRow(grid.Children[i], i / n)
+                place 320.
+                grid.SizeChanged.Add(fun change -> if change.WidthChanged then place change.NewSize.Width)
+                grid
+            | Field(name, title, multi) ->
+                let field = action.Fields |> List.find (fun f -> f.Name = name)
+                let stack = StackPanel(Spacing = 4.)
+                let label = text title
+                label.Classes.Add "muted"
+                label.FontSize <- 12.
+                stack.Children.Add label
+                if field.Select then
+                    let menu = ComboBox(ItemsSource = field.Options, SelectedItem = field.Text, HorizontalAlignment = HorizontalAlignment.Stretch)
+                    menu.SelectionChanged.Add(fun _ ->
+                        match menu.SelectedItem with
+                        | :? string as value -> field.Text <- value
+                        | _ -> ())
+                    stack.Children.Add menu
+                elif field.Switch then
+                    let toggle = ToggleSwitch(IsChecked = Nullable field.Flag)
+                    toggle.IsCheckedChanged.Add(fun _ -> field.Flag <- toggle.IsChecked.GetValueOrDefault())
+                    stack.Children.Add toggle
+                else
+                    let input = TextBox(Text = field.Text, AcceptsReturn = multi, MaxHeight = 180., TextWrapping = TextWrapping.Wrap)
+                    input.TextChanged.Add(fun _ -> field.Text <- input.Text |> Option.ofObj |> Option.defaultValue "")
+                    stack.Children.Add input
+                stack
+        build
+
+    let create (device: string) (action: RemoteActionViewModel) (close: unit -> unit) =
+        let layout = action.Layout.Value
+        let page = DockPanel(MaxWidth = 850., LastChildFill = true)
+        let dock edge (control: Control) =
+            DockPanel.SetDock(control, edge)
+            page.Children.Add control
+        let header = Grid(ColumnDefinitions = ColumnDefinitions("Auto,*,Auto"), ColumnSpacing = 10., Margin = Thickness(0.,0.,0.,10.))
+        let back = Button(Content = "←", FontSize = 19., MinHeight = 44.)
+        back.Click.Add(fun _ -> close ())
+        header.Children.Add back
+        let identity = StackPanel(VerticalAlignment = VerticalAlignment.Center)
+        identity.Children.Add(TextBlock(Text = action.Title, FontSize = 19., FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis))
+        let origin = TextBlock(Text = device + "  ·  " + action.Descriptor.Id, FontSize = 12., TextTrimming = TextTrimming.CharacterEllipsis)
+        origin.Classes.Add "muted"
+        identity.Children.Add origin
+        Grid.SetColumn(identity, 1)
+        header.Children.Add identity
+        let reset = Button(Content = "Новый чат", IsVisible = layout.Chat.IsSome, MinHeight = 42.)
+        Grid.SetColumn(reset, 2)
+        header.Children.Add reset
+        dock Dock.Top header
+        let content = StackPanel(Spacing = 12., Margin = Thickness(0.,4.,0.,10.))
+        let scroll = ScrollViewer(Content = content)
+        let fields = StackPanel(Spacing = 10.)
+        for widget in layout.Widgets do fields.Children.Add(render action widget)
+        if layout.Chat.IsSome then
+            dock Dock.Top (ScrollViewer(Content = fields, MaxHeight = 135., Margin = Thickness(0.,0.,0.,8.)))
+        else content.Children.Add fields
+        let footer = StackPanel(Spacing = 6.)
+        let status = text ""
+        status.Classes.Add "muted"
+        footer.Children.Add status
+        let bar = Grid(ColumnDefinitions = ColumnDefinitions("*,Auto"), ColumnSpacing = 8.)
+        let submit = Button(Content = layout.Submit, MinHeight = 46., VerticalAlignment = VerticalAlignment.Bottom)
+        submit.Classes.Add "accent"
+        let cancel = Button(Content = "Стоп", IsVisible = false, MinHeight = 46., VerticalAlignment = VerticalAlignment.Bottom)
+        for button in [submit; cancel] do
+            Grid.SetColumn(button, 1)
+            bar.Children.Add button
+        let draft = TextBox(AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 46., MaxHeight = 120.)
+        let prompt = layout.Chat |> Option.map (fun (key, hint) ->
+            let field = action.Fields |> List.find (fun item -> item.Name = key)
+            draft.PlaceholderText <- hint
+            draft.Text <- field.Text
+            bar.Children.Add draft
+            field)
+        footer.Children.Add bar
+        dock Dock.Bottom footer
+        page.Children.Add scroll
+        let timer = DispatcherTimer(Interval = TimeSpan.FromMilliseconds 100.)
+        let mutable active = if prompt.IsSome then action.Turns |> Seq.tryLast |> Option.map snd else action.CurrentRun
+        let mutable result = SelectableTextBlock()
+        let mutable follow = true
+        let bubble outgoing value =
+            let label = SelectableTextBlock(Text = value, TextWrapping = TextWrapping.Wrap, FontSize = 15.)
+            let tile = card label
+            if outgoing then
+                tile.Classes.Add "bubble"
+                tile.Classes.Add "out"
+            else
+                tile.HorizontalAlignment <- HorizontalAlignment.Left
+            content.Children.Add tile
+            label
+        let rebuild () =
+            if prompt.IsSome then
+                content.Children.Clear()
+                if action.Turns.Count = 0 then
+                    let empty = StackPanel(Spacing = 8., Margin = Thickness(8.,45.,8.,12.))
+                    let intro = text "Чем могу помочь?"
+                    intro.FontSize <- 24.
+                    intro.FontWeight <- FontWeight.SemiBold
+                    empty.Children.Add intro
+                    let hint = text ("Диалог ведётся через " + device + ".")
+                    hint.Classes.Add "muted"
+                    empty.Children.Add hint
+                    content.Children.Add empty
+                for q, run in action.Turns do
+                    bubble true q |> ignore
+                    result <- bubble false run.Output
+                    if not run.IsRunning && not run.Failed then formatReply result run.Output
+            elif active.IsSome then
+                if content.Children.Count > 1 then content.Children.RemoveAt 1
+                result <- bubble false ""
+            follow <- true
+            scroll.ScrollToEnd()
+        let refresh () =
+            let busy = active |> Option.exists _.IsRunning
+            match active with
+            | Some run ->
+                let value = run.Output
+                let shown = if value <> "" then value elif busy then "…" else "Нет ответа"
+                if result.Text <> shown then result.Text <- shown
+                if not busy && not run.Failed && prompt.IsSome && value <> "" then formatReply result value
+                status.Text <- if busy then "Выполняется…" elif run.Failed then "Выполнение прервано" else ""
+            | None -> status.Text <- ""
+            status.IsVisible <- not (String.IsNullOrEmpty status.Text)
+            fields.IsEnabled <- not busy
+            submit.IsVisible <- not busy
+            cancel.IsVisible <- busy
+            reset.IsEnabled <- not busy
+            if not busy then timer.Stop()
+        let send () =
+            if submit.IsVisible then
+                try
+                    prompt |> Option.iter (fun f -> f.Text <- draft.Text |> Option.ofObj |> Option.defaultValue "")
+                    active <- Some(action.SubmitLayout())
+                    draft.Text <- ""
+                    rebuild ()
+                    timer.Start()
+                    refresh ()
+                with ex ->
+                    status.Text <- ex.Message
+                    status.IsVisible <- true
+        submit.Click.Add(fun _ -> send ())
+        cancel.Click.Add(fun _ -> active |> Option.iter _.Cancel())
+        reset.Click.Add(fun _ ->
+            action.Turns.Clear()
+            active <- None
+            draft.Text <- ""
+            rebuild ()
+            refresh ())
+        draft.AddHandler(InputElement.KeyDownEvent, EventHandler<KeyEventArgs>(fun _ e ->
+            if not (OperatingSystem.IsAndroid() || OperatingSystem.IsIOS()) && e.Key = Key.Enter && e.KeyModifiers = KeyModifiers.None then
+                e.Handled <- true
+                send ()), Interactivity.RoutingStrategies.Tunnel)
+        scroll.ScrollChanged.Add(fun e ->
+            if e.ExtentDelta.Y <> 0. && follow then scroll.ScrollToEnd()
+            elif e.OffsetDelta.Y <> 0. then follow <- scroll.Extent.Height - scroll.Viewport.Height - scroll.Offset.Y < 25.)
+        timer.Tick.Add(fun _ -> refresh ())
+        page.AttachedToVisualTree.Add(fun _ ->
+            timer.Start()
+            refresh ())
+        page.DetachedFromVisualTree.Add(fun _ ->
+            timer.Stop()
+            prompt |> Option.iter (fun field -> field.Text <- draft.Text |> Option.ofObj |> Option.defaultValue ""))
+        rebuild ()
+        page

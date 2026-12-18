@@ -50,6 +50,7 @@ type internal TopLevelServices(top: TopLevel, notifications: WindowNotificationM
 type MainView() as this =
     inherit UserControl()
 
+    let mutable keyboardSubscription: IDisposable option = None
     let mutable backSubscription: IDisposable option = None
     let mutable services: TopLevelServices option = None
     let clipboardCleanup = DispatcherTimer(Interval = TimeSpan.FromSeconds 30.)
@@ -104,6 +105,13 @@ type MainView() as this =
                     adapter.PruneAsync() |> ignore)
         | _ -> ()
 
+    let panel = this.FindControl<Border>("ExtensionPanel") |> nonNull
+    let shellView = this.FindControl<DockPanel>("Shell") |> nonNull
+    let closeExtension () =
+        panel.Child <- null
+        panel.IsVisible <- false
+        shellView.IsVisible <- true
+
     let setupPhone (page: Grid) (tools: ScrollViewer) =
         let pages = this.FindControl<TabControl>("Pages") |> nonNull
         let header = this.FindControl<Grid>("PhoneHeader") |> nonNull
@@ -114,7 +122,6 @@ type MainView() as this =
         let home = this.FindControl<Border>("ThisDevice") |> nonNull
         let reconnect = this.FindControl<Button>("Reconnect") |> nonNull
         reconnect.Content <- "Обновить"
-        home.Background <- Media.SolidColorBrush(Media.Color.Parse "#204AB1")
         home.SetValue(Primitives.TemplatedControl.ForegroundProperty, Media.Brushes.White) |> ignore
         let shell = this.FindControl<DockPanel>("Shell") |> nonNull
         shell.Classes.Add "phone"
@@ -172,7 +179,6 @@ type MainView() as this =
                 chatTab.IsVisible <- selected.HasChat
                 clipboardTab.IsVisible <- selected.HasClipboard
                 tabs.SelectedIndex <- 0
-                if selected.IsOnline then selected.RefreshActionsCommand.Execute null
                 title.Text <- selected.Name
             | _ -> ())
         updateHeader ()
@@ -185,12 +191,33 @@ type MainView() as this =
     do
         clipboardCleanup.Tick.Add(fun _ -> clipboardAdapter |> Option.iter (fun adapter -> adapter.PruneAsync() |> ignore))
 
+        this.AddHandler(Button.ClickEvent, EventHandler<Interactivity.RoutedEventArgs>(fun _ args ->
+            match args.Source, device () with
+            | (:? Button as button), Some peer when button.Classes.Contains "openApp" ->
+                match button.DataContext with
+                | :? RemoteActionViewModel as action when action.HasLayout ->
+                    panel.Child <- ExtensionPage.create peer.Name action closeExtension
+                    panel.IsVisible <- true
+                    shellView.IsVisible <- false
+                    args.Handled <- true
+                | _ -> ()
+            | _ -> ()))
+        this.KeyDown.Add(fun e ->
+            if e.Key = Key.Escape && panel.IsVisible then
+                closeExtension ()
+                e.Handled <- true)
+
         // Drag and drop files onto a device page sends them.
         match this.FindControl<Grid>("DevicePage") with
         | null -> ()
         | page ->
             let tools = this.FindControl<ScrollViewer>("DeviceTools") |> nonNull
             let mutable stacked = false
+            page.DataContextChanged.Add(fun _ ->
+                if panel.IsVisible then closeExtension ()
+                match page.DataContext with
+                | :? DeviceViewModel as selected when selected.IsOnline -> selected.RefreshActionsCommand.Execute null
+                | _ -> ())
             if OperatingSystem.IsAndroid() then setupPhone page tools
             page.SizeChanged.Add(fun change ->
                 let compact = not (OperatingSystem.IsAndroid()) && change.NewSize.Width < 680.
@@ -252,8 +279,19 @@ type MainView() as this =
             let top = TopLevel.GetTopLevel this |> nonNull
             let navigation = this.FindControl<WrapPanel>("PhoneNavigation") |> nonNull
             let documents = this.FindControl<DockPanel>("DocumentPanel") |> nonNull
+            match top.InputPane with
+            | null -> ()
+            | pane ->
+                let adjust (rect: Rect) =
+                    let inset = if rect.Height <= 0. then 0. else min rect.Height (max 0. (top.ClientSize.Height - rect.Y))
+                    this.Margin <- Thickness(0., 0., 0., inset)
+                keyboardSubscription <- Some(pane.StateChanged.Subscribe(fun args -> adjust args.EndRect))
+                adjust pane.OccludedRect
             backSubscription <- Some(top.BackRequested.Subscribe(fun args ->
                 match viewModel () with
+                | _ when panel.IsVisible ->
+                    closeExtension ()
+                    args.Handled <- true
                 | _ when documents.IsVisible ->
                     documents.IsVisible <- false
                     args.Handled <- true
@@ -268,6 +306,8 @@ type MainView() as this =
     override _.OnDetachedFromVisualTree(e) =
         clipboardCleanup.Stop()
         clipboardAdapter <- None
+        keyboardSubscription |> Option.iter (fun subscription -> subscription.Dispose())
+        keyboardSubscription <- None
         backSubscription |> Option.iter (fun subscription -> subscription.Dispose())
         backSubscription <- None
         base.OnDetachedFromVisualTree e

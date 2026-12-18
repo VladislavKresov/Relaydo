@@ -17,7 +17,8 @@ type ExtensionAction =
       Revision: string
       Example: string
       Mode: string
-      Choices: string }
+      Choices: string
+      Ui: string }
     member this.Key = this.Id + "@" + this.Revision
 
 type IExtensionAction =
@@ -50,6 +51,7 @@ module private ExtensionWire =
         require (action.Title.Length > 0 && action.Title.Length <= 100 && not (action.Title |> Seq.exists Char.IsControl))
         require (action.Revision.Length = 64 && action.Revision |> Seq.forall Uri.IsHexDigit)
         require (List.contains action.Mode [ "call"; "stream"; "events" ])
+        json 8192 action.Ui |> ignore
         json 1024 action.Choices |> ignore
         json 1024 action.Example |> ignore
         action
@@ -66,6 +68,7 @@ module private ExtensionWire =
             o["example"] <- JsonValue.Create action.Example
             o["mode"] <- JsonValue.Create action.Mode
             o["choices"] <- JsonNode.Parse action.Choices
+            if action.Ui <> "{}" then o["ui"] <- JsonNode.Parse action.Ui
             entries.Add o
         encode entries
 
@@ -78,6 +81,7 @@ module private ExtensionWire =
               yield validate { Id = field o "id"; Title = field o "title"
                                Revision = field o "revision"; Example = field o "example"
                                Mode = Json.str o "mode" |> Option.defaultValue "call"
+                               Ui = match o["ui"] with null -> "{}" | u -> u.ToJsonString()
                                Choices = match o["choices"] with null -> "{}" | c -> c.ToJsonString() } ]
 
     let request (action: ExtensionAction) input =

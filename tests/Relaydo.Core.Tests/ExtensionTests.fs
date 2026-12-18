@@ -112,7 +112,7 @@ let ``revoking an action cancels a running call and isolates its errors`` () =
         use client = new TestNode(clientDir.Path, "Terminal")
         let entered = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
         let cancelled = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
-        let action = { Id = "demo.wait"; Title = "Wait"; Revision = String('a',64); Example = "{}"; Mode = "call"; Choices = "{}" }
+        let action = { Id = "demo.wait"; Title = "Wait"; Revision = String('a',64); Example = "{}"; Mode = "call"; Choices = "{}"; Ui = "{}" }
         let handler =
             { new IExtensionAction with
                 member _.Descriptor = action
@@ -173,13 +173,17 @@ let ``packages require a trusted publisher and monotonic signed updates`` () =
     manager.Uninstall active
     Assert.Empty(installed ())
 
-[<Fact>]
-let ``streams and event rules deliver data and stop after revocation`` () =
+[<Theory>]
+[<InlineData(false)>]
+[<InlineData(true)>]
+let ``streams and event rules deliver data and stop after revocation`` (viaRelay: bool) =
     task {
         use hostDir = new TestDirectory()
         use clientDir = new TestDirectory()
         use host = new TestNode(hostDir.Path, "Host")
         use client = new TestNode(clientDir.Path, "Terminal")
+        use relayDir = new TestDirectory()
+        use relay = new TestNode(relayDir.Path, "Relay")
         use stop = new CancellationTokenSource()
         let service = ActionService "example.live"
         let producerStopped = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
@@ -197,6 +201,11 @@ let ``streams and event rules deliver data and stop after revocation`` () =
             task {
                 for i in 1 .. 7 do do! emit.Invoke(JsonValue.Create i)
             }))
+        let ui = JsonNode.Parse("""{"version":1,"children":[],"chat":{"bind":"prompt","placeholder":"Спросить"},"submit":"Send"}""") |> nonNull
+        service.AddStream("chat", "Chat", JsonNode.Parse("""{"prompt":""}"""), StreamHandler(fun _ emit _ ->
+            task {
+                for part in ["Доб";"рый "; "день!"] do do! emit.Invoke(JsonValue.Create part)
+            }), ui = ui.AsObject())
         let running = service.RunAsync(hostDir.Path, freePort (), stop.Token)
         let until = waitUntil "extension operation" (TimeSpan.FromSeconds 8.)
         try
@@ -207,11 +216,31 @@ let ``streams and event rules deliver data and stop after revocation`` () =
             let engine = AutomationService(client.Node, terminal, clientDir.Path, testLoggerFactory.CreateLogger "rules")
             do! host.StartAsync()
             do! client.StartAsync()
-            let! _ = pairByCode host client
+            if viaRelay then
+                do! relay.StartAsync()
+                let! _ = pairByCode relay host
+                let! _ = pairByCode relay client
+                relay.Node.SetPermissions(client.Id, Permission.defaults ||| Permission.Relay)
+                let offer = host.Node.OpenPairingOffer()
+                let link = Relaydo.Protocol.PairingLink.tryParse offer.Link |> Result.defaultWith failwith
+                let! _ = client.Node.PairWithLinkAsync(Relaydo.Protocol.PairingLink.toUri { link with EndPoints = [relay.EndPoint] })
+                Assert.True((client.Node.TryGetSession host.Id).Value.IsRelayed)
+                for action in api.Actions do api.SetAllowed(relay.Id, action, true)
+                let! hidden = terminal.ListAsync host.Id
+                Assert.Empty hidden
+            else
+                let! _ = pairByCode host client
+                ()
             for action in api.Actions do api.SetAllowed(client.Id, action, true)
             let! actions = terminal.ListAsync host.Id
             let find mode = actions |> List.find (fun action -> action.Mode = mode)
-            let work = engine.Start(host.Id, find "stream", "{}")
+            let chat = actions |> List.find (fun a -> a.Title = "Chat")
+            Assert.True((ExtensionLayout.tryRead chat).IsSome)
+            let response = engine.Start(host.Id, chat, """{"prompt":"Hi"}""")
+            do! until (fun () -> not response.IsRunning)
+            Assert.False(response.Failed)
+            Assert.Equal("Добрый день!", response.Output)
+            let work = engine.Start(host.Id, actions |> List.find (fun a -> a.Title = "Work"), "{}")
             do! until (fun () -> not work.IsRunning)
             Assert.Equal(String.Join(Environment.NewLine, [1 .. 7]), work.Output)
             let timer, count = find "events", find "call"
@@ -239,7 +268,7 @@ let ``a saved connection trigger fires once after terminal restart`` () =
         let mutable calls = 0
         let descriptor =
             { Id = "demo.connect"; Title = "Connect"; Revision = String('b', 64)
-              Example = "{}"; Mode = "call"; Choices = "{}" }
+              Example = "{}"; Mode = "call"; Choices = "{}"; Ui = "{}" }
         let handler =
             { new IExtensionAction with
                 member _.Descriptor = descriptor
@@ -282,3 +311,24 @@ let ``catalog selects the current platform and rejects insecure package links`` 
     Assert.Equal("demo", item.Id)
     Assert.Throws<InvalidDataException>(fun () -> feed "http://example.org/demo" |> ignore) |> ignore
     Assert.Throws<InvalidDataException>(fun () -> feed "file:///test" |> ignore) |> ignore
+
+[<Fact>]
+let ``extension widgets bind only declared fields once and reject executable content`` () =
+    let action =
+        { Id = "demo.form"; Title = "Demo"; Revision = String('a',64); Example = """{"name":"","enabled":true}"""
+          Mode = "call"; Choices = "{}"
+          Ui = """{"version":1,"submit":"Run","children":[{"type":"section","label":"A","children":[{"type":"row","children":[{"type":"field","bind":"name","label":"Name"},{"type":"field","bind":"enabled","label":"Enabled"}]}]}]}""" }
+    Assert.True((ExtensionLayout.tryRead action).IsSome)
+    for ui in [ action.Ui.Replace("enabled","name"); action.Ui.Replace("enabled","other")
+                action.Ui.Replace("row","script"); action.Ui.Replace("1","2"); "{}" ] do
+        Assert.True((ExtensionLayout.tryRead { action with Ui = ui }).IsNone)
+
+[<Fact>]
+let ``chat context keeps the newest complete turns that fit a stream request`` () =
+    let body = ExtensionLayout.withHistory """{"prompt":"Привет"}""" ["old",String('ю', 9000); "q","answer"]
+    let history = ((JsonNode.Parse body |> nonNull).AsObject()["history"] |> nonNull).AsArray()
+    Assert.Equal(2, history.Count)
+    Assert.Equal("q", (nonNull history[0]).AsObject()["content"] |> string)
+    Assert.Equal("answer", (nonNull history[1]).AsObject()["content"] |> string)
+    Assert.Throws<InvalidOperationException>(fun () ->
+        ExtensionLayout.withHistory ("{\"prompt\":\"" + String('я',6000) + "\"}") [] |> ignore) |> ignore

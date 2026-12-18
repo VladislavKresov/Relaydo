@@ -6,11 +6,13 @@
     <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
     <ApplicationId>com.relaydo.app</ApplicationId>
     <ApplicationTitle>Relaydo</ApplicationTitle>
-    <ApplicationVersion>3</ApplicationVersion>
+    <ApplicationVersion>4</ApplicationVersion>
     <ApplicationDisplayVersion>$(Version)</ApplicationDisplayVersion>
     <RuntimeIdentifiers Condition="'$(RuntimeIdentifier)' == ''">android-arm64;android-x64</RuntimeIdentifiers>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
     <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <!-- Use dynamic JNI registration for AvaloniaAndroidApplication.OnCreate on untrimmed Release builds. -->
+    <AndroidEnableMarshalMethods Condition="'$(PublishTrimmed)' == 'false'">false</AndroidEnableMarshalMethods>
     <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
   </PropertyGroup>
 

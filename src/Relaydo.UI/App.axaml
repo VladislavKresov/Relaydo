@@ -5,11 +5,46 @@
              RequestedThemeVariant="Default">
              <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
 
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="CanvasBrush">#F1F4FA</SolidColorBrush>
+                    <SolidColorBrush x:Key="SheetBrush">#FFFFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="LineBrush">#DFE5F0</SolidColorBrush>
+                    <SolidColorBrush x:Key="ReplyBrush">#E3EAFF</SolidColorBrush>
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="CanvasBrush">#10131C</SolidColorBrush>
+                    <SolidColorBrush x:Key="SheetBrush">#1B202E</SolidColorBrush>
+                    <SolidColorBrush x:Key="LineBrush">#30384C</SolidColorBrush>
+                    <SolidColorBrush x:Key="ReplyBrush">#263963</SolidColorBrush>
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+        </ResourceDictionary>
+    </Application.Resources>
     <Application.DataTemplates>
         <local:ViewLocator />
     </Application.DataTemplates>
 
     <Application.Styles>
-        <FluentTheme />
+        <FluentTheme>
+            <FluentTheme.Palettes>
+                <ColorPaletteResources x:Key="Light" Accent="#3658CC" />
+                <ColorPaletteResources x:Key="Dark" Accent="#9EB4FF" />
+            </FluentTheme.Palettes>
+        </FluentTheme>
+        <Style Selector="Button">
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="Padding" Value="14,7" />
+        </Style>
+        <Style Selector="TextBox, ComboBox">
+            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="MinHeight" Value="38" />
+        </Style>
+        <Style Selector="TextBox">
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
     </Application.Styles>
 </Application>

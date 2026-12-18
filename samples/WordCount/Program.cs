@@ -8,7 +8,18 @@ service.Add("count", "Count words", new JsonObject { ["text"] = "Hello Relaydo" 
     string text = call.Input.GetProperty("text").GetString() ?? "";
     int words = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Length;
     return Task.FromResult<JsonNode?>(new JsonObject { ["words"] = words });
-});
+}, ui: JsonNode.Parse("""
+{
+  "version": 1,
+  "children": [
+    {"type":"section","label":"Word count","children":[
+      {"type":"text","text":"Words are separated by whitespace."},
+      {"type":"textarea","bind":"text","label":"Your text"}
+    ]}
+  ],
+  "submit":"Count words"
+}
+""")!.AsObject());
 service.AddStream("progress", "Count with progress", new JsonObject
 {
     ["steps"] = 15, ["pace"] = "normal", ["timestamp"] = true

@@ -16,4 +16,6 @@ type MainWindow() as this =
     member _.AddDesktopTools(control: Control) =
         match this.FindControl<StackPanel>("DesktopTools") with
         | null -> invalidOp "Desktop tools placeholder was not loaded."
-        | placeholder -> placeholder.Children.Add(control)
+        | placeholder ->
+            placeholder.Children.Add(control)
+            (this.FindControl<Expander>("DesktopSettings") |> nonNull).IsVisible <- true

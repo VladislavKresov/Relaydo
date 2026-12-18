@@ -4,12 +4,15 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:views="using:Relaydo.Views"
         mc:Ignorable="d" d:DesignWidth="960" d:DesignHeight="720"
-        Width="960" Height="720" MinWidth="560" MinHeight="480"
+        Width="1100" Height="790" MinWidth="560" MinHeight="480"
         x:Class="Relaydo.Views.MainWindow"
         Icon="/Assets/avalonia-logo.ico"
         Title="Relaydo">
     <DockPanel>
-        <StackPanel x:Name="DesktopTools" DockPanel.Dock="Bottom" />
+        <Expander x:Name="DesktopSettings" IsVisible="False" DockPanel.Dock="Bottom" HorizontalAlignment="Stretch"
+                  Header="Настройки и обновления" ExpandDirection="Up" Background="{DynamicResource SheetBrush}">
+            <StackPanel x:Name="DesktopTools" />
+        </Expander>
         <views:MainView x:Name="RootView" />
     </DockPanel>
 </Window>

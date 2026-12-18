@@ -11,12 +11,12 @@ open Relaydo.Views
 
 module UpdateControls =
     let attach (window: MainWindow) (updater: WindowsUpdates) executable (settings: SettingsStore) onInstalled =
-        let check = Button(Content = "Check for updates")
+        let check = Button(Content = "Проверить обновления")
         let download = Button(IsVisible = false)
-        Automation.AutomationProperties.SetName(download, "Download and restart")
+        Automation.AutomationProperties.SetName(download, "Скачать и перезапустить")
         let currentVersion = updater.CurrentVersion
         let prereleases = CheckBox(Content = "Получать предрелизы", IsChecked = Nullable(settings.GetBool(SettingKeys.IncludePrereleases, false)))
-        let status = TextBlock(Text = $"Version {currentVersion}", VerticalAlignment = VerticalAlignment.Center)
+        let status = TextBlock(Text = $"Версия {currentVersion}", VerticalAlignment = VerticalAlignment.Center)
         let bar = WrapPanel(Margin = Thickness(12, 4), ItemSpacing = 8, LineSpacing = 4)
         bar.Children.Add(check)
         bar.Children.Add(download)
@@ -33,7 +33,7 @@ module UpdateControls =
             if not restoring then
                 available <- None
                 download.IsVisible <- false
-                status.Text <- $"Version {currentVersion}"
+                status.Text <- $"Версия {currentVersion}"
                 let previous = settings.GetBool(SettingKeys.IncludePrereleases, false)
                 try settings.SetBool(SettingKeys.IncludePrereleases, prereleases.IsChecked.GetValueOrDefault())
                 with ex ->
@@ -53,9 +53,9 @@ module UpdateControls =
                         do! operation timeout.Token
                     with
                     | :? OperationCanceledException ->
-                        status.Text <- "The update request timed out."
+                        status.Text <- "Превышено время ожидания обновления."
                     | ex ->
-                        status.Text <- $"Update failed: {ex.Message}"
+                        status.Text <- $"Ошибка обновления — {ex.Message}"
                 finally
                     if not closing then
                         check.IsEnabled <- true
@@ -70,24 +70,24 @@ module UpdateControls =
         check.Click.Add(fun _ ->
             available <- None
             download.IsVisible <- false
-            status.Text <- "Checking GitHub Releases…"
+            status.Text <- "Проверка обновлений…"
             run (fun cancellationToken ->
                 task {
                         let! update = updater.CheckAsync(prereleases.IsChecked.GetValueOrDefault(), cancellationToken)
                     if not closing then
                         match Option.ofObj update with
-                        | None -> status.Text <- "Relaydo is up to date."
+                        | None -> status.Text <- "Установлена последняя версия."
                         | Some release ->
                             available <- Some release
-                            status.Text <- $"Version {release.Version} is available."
-                            download.Content <- "Download and restart"
+                            status.Text <- $"Доступна версия {release.Version}."
+                            download.Content <- "Скачать и перезапустить"
                             download.IsVisible <- true
                 }))
 
         download.Click.Add(fun _ ->
             available |> Option.iter (fun update ->
                 installInProgress <- true
-                status.Text <- "Downloading and verifying the update…"
+                status.Text <- "Загрузка и проверка обновления…"
                 run (fun cancellationToken ->
                     task {
                         try

@@ -1,5 +1,7 @@
 # Relaydo API v1
 
+See [Native plugin screens](PLUGIN-UI.md) for declarative forms, responsive layouts and the Ollama chat example.
+
 An extension runs as a separate desktop service. Relaydo owns device discovery, pairing, session encryption, relay routing, permissions and remote calls. The service receives a local HTTPS request for one declared action. A paired terminal builds a form from the action example and renders results or live updates. Only the executing computer needs the service.
 
 ## Try the WordCount extension

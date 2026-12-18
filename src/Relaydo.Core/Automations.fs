@@ -13,13 +13,16 @@ type ActionRun() =
     let stop = new CancellationTokenSource()
     let mutable active = true
     let mutable output = ""
+    let mutable failed = false
+    member _.Failed = lock gate (fun () -> failed || stop.IsCancellationRequested)
+    member internal _.Fail() = lock gate (fun () -> failed <- true)
     member _.IsRunning = lock gate (fun () -> active)
     member _.Output = lock gate (fun () -> output)
     member _.Cancel() = lock gate (fun () -> if active then stop.Cancel())
     member internal _.Cancelled = stop.IsCancellationRequested
-    member internal _.Append(text: string) =
+    member internal _.Append(text: string, ?fragment: bool) =
         lock gate (fun () ->
-            let combined = if output = "" then text else output + Environment.NewLine + text
+            let combined = if output = "" then text elif defaultArg fragment false then output + text else output + Environment.NewLine + text
             output <- combined.Substring(max 0 (combined.Length - 65536)))
     member internal _.Finish() =
         lock gate (fun () ->
@@ -67,7 +70,10 @@ type AutomationService(node: Node, api: ExtensionService, directory: string, log
                     for frame in (nonNull batch["frames"]).AsArray() do
                         if not run.Cancelled then
                             let text = match frame with null -> "null" | value -> value.ToJsonString()
-                            run.Append text
+                            match frame with
+                            | NonNull v when action.Ui <> "{}" && v.GetValueKind() = Text.Json.JsonValueKind.String ->
+                                run.Append(v.ToString(), fragment = true)
+                            | _ -> run.Append text
                             do! onFrame text
                     match state with
                     | Some "complete" -> running <- false
@@ -98,6 +104,7 @@ type AutomationService(node: Node, api: ExtensionService, directory: string, log
                         if not run.Cancelled then do! work run
                     with ex ->
                         log.LogWarning("Action run {Action} stopped for {Device}", action.Id, device)
+                        run.Fail()
                         run.Append ex.Message
                     if run.Cancelled then run.Append "Остановлено"
                 finally
@@ -110,7 +117,9 @@ type AutomationService(node: Node, api: ExtensionService, directory: string, log
             task {
                 if action.Mode = "call" then
                     let! value = api.InvokeAsync(device, action, input)
-                    run.Append value
+                    match JsonNode.Parse value with
+                    | NonNull v when action.Ui <> "{}" && v.GetValueKind() = Text.Json.JsonValueKind.String -> run.Append(v.ToString())
+                    | _ -> run.Append value
                 else
                     do! stream device action input run (fun _ -> Task.CompletedTask)
             })

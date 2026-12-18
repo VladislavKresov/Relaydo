@@ -88,6 +88,7 @@ type ActionFieldViewModel(name: string, value: JsonNode, options: string list) =
 
 type RemoteActionViewModel(service: AutomationService, deviceId: string, action: ExtensionAction, actions: ExtensionAction list) as this =
     inherit ViewModelBase()
+    let turns = ResizeArray<string * ActionRun>()
     let rule = service.Rule(deviceId, action.Key)
     let mutable input = rule |> Option.map snd |> Option.defaultValue action.Example
     let mutable output = ""
@@ -118,6 +119,7 @@ type RemoteActionViewModel(service: AutomationService, deviceId: string, action:
             let result = JsonObject()
             for field in items do result[field.Name] <- field.Value()
             result.ToJsonString()
+    let layout = if fields.IsSome then ExtensionLayout.tryRead action else None
     let invoke = RelayCommand(fun () ->
         try
             service.Start(deviceId, action, parameters ()) |> ignore
@@ -133,6 +135,29 @@ type RemoteActionViewModel(service: AutomationService, deviceId: string, action:
         with ex -> this.Status <- ex.Message)
 
     member _.Label = $"{action.Id} · {action.Title}"
+    member _.Descriptor = action
+    member _.Layout = layout
+    member _.HasLayout = layout.IsSome
+    member _.ShowAutomation = layout |> Option.forall (fun screen -> screen.Chat.IsNone)
+    member _.Title = action.Title
+    member _.Turns = turns
+    member _.SubmitLayout() =
+        match layout |> Option.bind _.Chat with
+        | None -> service.Start(deviceId, action, parameters ())
+        | Some(name, _) ->
+            let prompt = fields.Value |> List.find (fun f -> f.Name = name)
+            let question = prompt.Text
+            if String.IsNullOrWhiteSpace question then invalidOp "Введите сообщение"
+            let history =
+                [ for q, run in turns do
+                    if not run.IsRunning && not run.Failed then yield q, run.Output ]
+            let payload = ExtensionLayout.withHistory (parameters ()) history
+            let run = service.Start(deviceId, action, payload)
+            turns.Add(question, run)
+            if turns.Count > 20 then turns.RemoveAt 0
+            prompt.Text <- ""
+            run
+    member _.CurrentRun = service.Find(deviceId, action.Key)
     member _.StartLabel = if action.Mode = "events" then "Подписаться" else "Выполнить"
     member _.Fields = fields |> Option.defaultValue []
     member _.Raw = fields.IsNone
@@ -194,12 +219,15 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     let refreshActions =
         AsyncRelayCommand(fun () ->
             task {
+                let previous = Seq.toList remoteActions
                 remoteActions.Clear()
                 this.ActionStatus <- "Загрузка…"
                 try
                     let! actions = runtime.Extensions.ListAsync deviceId
                     for action in actions do
-                        remoteActions.Add(RemoteActionViewModel(runtime.Automations, deviceId, action, actions))
+                        match previous |> List.tryFind (fun vm -> vm.HasLayout && vm.Descriptor = action) with
+                        | Some vm -> remoteActions.Add vm
+                        | None -> remoteActions.Add(RemoteActionViewModel(runtime.Automations, deviceId, action, actions))
                     this.ActionStatus <- if actions.IsEmpty then "Нет разрешённых действий" else ""
                 with ex -> this.ActionStatus <- ex.Message
             } :> Task)

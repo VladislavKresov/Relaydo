@@ -22,9 +22,9 @@ public sealed class ActionService
     private readonly JsonArray actions = [];
     private readonly Dictionary<string, StreamHandler> streamHandlers = new();
 
-    public void AddStream(string name, string title, JsonNode? example, StreamHandler handler, bool events = false, JsonObject? choices = null)
+    public void AddStream(string name, string title, JsonNode? example, StreamHandler handler, bool events = false, JsonObject? choices = null, JsonObject? ui = null)
     {
-        Add(name, title, example, (_, _) => throw new InvalidOperationException(), choices);
+        Add(name, title, example, (_, _) => throw new InvalidOperationException(), choices, ui);
         streamHandlers.Add($"{id}.{name}", handler);
         actions[actions.Count - 1]!["mode"] = events ? "events" : "stream";
     }
@@ -36,14 +36,17 @@ public sealed class ActionService
         this.id = id;
     }
 
-    public void Add(string name, string title, JsonNode? example, Func<Invocation, CancellationToken, Task<JsonNode?>> handler, JsonObject? choices = null)
+    public void Add(string name, string title, JsonNode? example, Func<Invocation, CancellationToken, Task<JsonNode?>> handler, JsonObject? choices = null, JsonObject? ui = null)
     {
         if (!Regex.IsMatch(name, @"\A[a-z][a-z0-9_-]{0,30}\z") || title.Length is < 1 or > 100 ||
             title.Any(char.IsControl) || Encoding.UTF8.GetByteCount(example?.ToJsonString() ?? "null") > 1024 || actions.Count >= 64)
             throw new ArgumentException("Invalid action descriptor.");
+        if (ui != null && Encoding.UTF8.GetByteCount(ui.ToJsonString()) > 8192)
+            throw new ArgumentException("Layout exceeds 8 KiB.", nameof(ui));
         handlers.Add($"{id}.{name}", handler);
         var action = new JsonObject { ["id"] = name, ["title"] = title, ["example"] = example?.DeepClone() };
         if (choices != null) action["choices"] = choices.DeepClone();
+        if (ui != null) action["ui"] = ui.DeepClone();
         actions.Add(action);
     }
 
