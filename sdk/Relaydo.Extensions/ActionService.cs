@@ -22,6 +22,15 @@ public sealed class ActionService
     private readonly JsonArray actions = [];
     private readonly Dictionary<string, StreamHandler> streamHandlers = new();
 
+    private readonly Dictionary<string, Func<CancellationToken, Task<JsonObject>>> providers = new();
+
+    // Fetch volatile choices without changing the manifest or its permission identity.
+    public void SetChoicesProvider(string name, Func<CancellationToken, Task<JsonObject>> provider)
+    {
+        if (!streamHandlers.ContainsKey($"{id}.{name}")) throw new ArgumentException(nameof(name));
+        providers.Add($"{id}.{name}", provider);
+    }
+
     public void AddStream(string name, string title, JsonNode? example, StreamHandler handler, bool events = false, JsonObject? choices = null, JsonObject? ui = null)
     {
         Add(name, title, example, (_, _) => throw new InvalidOperationException(), choices, ui);
@@ -128,7 +137,10 @@ public sealed class ActionService
                 var call = new Invocation(root.GetProperty("requestId").GetString()!,
                     root.GetProperty("caller").GetString()!, root.GetProperty("input"));
                 var name = root.GetProperty("action").GetString()!;
-                var output = streamHandlers.TryGetValue(name, out var stream)
+                var output = providers.TryGetValue(name, out var options) &&
+                    call.Input.TryGetProperty("op", out var op) && op.GetString() == "choices"
+                    ? await options(timeout.Token)
+                    : streamHandlers.TryGetValue(name, out var stream)
                     ? await streams.Handle(name, call, stream, timeout.Token)
                     : await handler(call, timeout.Token);
                 string json = output?.ToJsonString() ?? "null";

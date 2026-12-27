@@ -214,6 +214,8 @@ let ``streams and event rules deliver data and stop after revocation`` (viaRelay
                 else
                     for part in ["Доб";"рый "; "день!"] do do! emit.Invoke(JsonValue.Create part)
             }), ui = ui.AsObject())
+        service.SetChoicesProvider("chat", Func<_,_>(fun _ ->
+            Task.FromResult((JsonNode.Parse("""{"model":["local"]}""") |> nonNull).AsObject())))
         let running = service.RunAsync(hostDir.Path, freePort (), stop.Token)
         let until = waitUntil "extension operation" (TimeSpan.FromSeconds 8.)
         try
@@ -244,6 +246,10 @@ let ``streams and event rules deliver data and stop after revocation`` (viaRelay
             let find mode = actions |> List.find (fun action -> action.Mode = mode)
             let chat = actions |> List.find (fun a -> a.Title = "Chat")
             Assert.True((ExtensionLayout.tryRead chat).IsSome)
+            let! choices = engine.LoadChoicesAsync(host.Id, chat)
+            Assert.Equal("""{"model":["local"]}""", choices)
+            let! localChoices = api.InvokeAsync(host.Id, chat, """{"op":"choices"}""")
+            Assert.Equal(choices, localChoices)
             let response = engine.Start(host.Id, chat, """{"prompt":"Hi"}""")
             do! until (fun () -> not response.IsRunning)
             Assert.False(response.Failed)

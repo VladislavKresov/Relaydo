@@ -166,6 +166,7 @@ type AutomationService(node: Node, api: ExtensionService, directory: string, log
                 for KeyValue((owner, _), run) in runs do
                     if owner = device then run.Cancel()))
 
+    member _.LoadChoicesAsync(device, action) = api.InvokeAsync(device, action, """{"op":"choices"}""")
     member _.Shared = shared
     member _.IsHost device = node.DeviceId = device
 

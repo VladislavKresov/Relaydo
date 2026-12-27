@@ -139,7 +139,48 @@ module internal ExtensionPage =
         let content = StackPanel(Spacing = 12., Margin = Thickness(0.,4.,0.,10.))
         let scroll = ScrollViewer(Content = content)
         let fields = StackPanel(Spacing = 10.)
-        for widget in layout.Widgets do fields.Children.Add(render action widget)
+        let renderFields () =
+            fields.Children.Clear()
+            for widget in layout.Widgets do fields.Children.Add(render action widget)
+        renderFields ()
+        if layout.DynamicChoices then
+            let toolbar = Grid(ColumnDefinitions = ColumnDefinitions("*,Auto"), ColumnSpacing = 8., Margin = Thickness(0.,0.,0.,6.))
+            let refresh = Button(Content = "Обновить")
+            let toggle = Button(Content = "Параметры  ▴", HorizontalAlignment = HorizontalAlignment.Stretch)
+            let message = text ""
+            message.Classes.Add "muted"
+            message.FontSize <- 12.
+            let summary () =
+                let selected =
+                    action.Fields |> List.filter _.Select |> List.map _.Text |> String.concat " · "
+                toggle.Content <- if fields.IsVisible then "Параметры  ▴" else selected + "  ▾"
+            toggle.Click.Add(fun _ ->
+                fields.IsVisible <- not fields.IsVisible
+                summary ())
+            let reload () =
+                if refresh.IsEnabled then
+                    refresh.IsEnabled <- false
+                    message.Text <- "Загрузка параметров…"
+                    message.IsVisible <- true
+                    task {
+                        try
+                            try
+                                let! info = action.ReloadChoicesAsync()
+                                renderFields ()
+                                summary ()
+                                message.Text <- info
+                            with _ -> message.Text <- "Параметры недоступны. Повторите обновление."
+                        finally
+                            refresh.IsEnabled <- true
+                            message.IsVisible <- not (String.IsNullOrEmpty message.Text)
+                    } |> ignore
+            refresh.Click.Add(fun _ -> reload ())
+            page.AttachedToVisualTree.Add(fun _ -> reload ())
+            toolbar.Children.Add toggle
+            Grid.SetColumn(refresh, 1)
+            toolbar.Children.Add refresh
+            dock Dock.Top toolbar
+            dock Dock.Top message
         if layout.Chat.IsSome then
             dock Dock.Top (ScrollViewer(Content = fields, MaxHeight = 135., Margin = Thickness(0.,0.,0.,8.)))
         else content.Children.Add fields

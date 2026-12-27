@@ -7,4 +7,7 @@
   <ItemGroup>
     <ProjectReference Include="../../sdk/Relaydo.Extensions/Relaydo.Extensions.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol.Core" />
+  </ItemGroup>
 </Project>

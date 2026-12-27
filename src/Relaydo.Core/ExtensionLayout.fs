@@ -14,6 +14,7 @@ type ExtensionWidget =
 
 type ExtensionLayout =
     { Widgets: ExtensionWidget list
+      DynamicChoices: bool
       Submit: string
       Chat: (string * string) option }
 
@@ -60,7 +61,7 @@ module ExtensionLayout =
                            not (values.ContainsKey "history"))
                     Some(name, label (c.AsObject()) "placeholder")
             check (names.Count = values.Count)
-            Some { Widgets = widgets; Chat = chat; Submit = label root "submit" }
+            Some { DynamicChoices = action.Mode = "stream" && Json.bool root "dynamicChoices" = Some true; Widgets = widgets; Chat = chat; Submit = label root "submit" }
         with _ -> None
 
     /// Keep complete recent turns within the stream start request's 32 KiB envelope.

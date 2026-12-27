@@ -121,6 +121,9 @@ public sealed class PackageManager : IDisposable
         File.Delete(entry.Path);
     }
 
+    public string Workspace(PackageEntry entry) =>
+        Path.Combine(state, "workspaces", entry.Package.Publisher + "-" + entry.Package.Id);
+
     private IExtensionAction[] Launch(PackageEntry entry)
     {
         using var package = Open(entry.Path);
@@ -153,6 +156,12 @@ public sealed class PackageManager : IDisposable
 
         var start = new ProcessStartInfo(executable) { WorkingDirectory = directory, UseShellExecute = false, CreateNoWindow = true };
         start.ArgumentList.Add(profile);
+        // Keep host-managed configuration separate from per-build credentials.
+        string workspaces = Path.Combine(state, "workspaces");
+        Prepare(workspaces);
+        string workspace = Workspace(entry);
+        Prepare(workspace);
+        start.Environment["RELAYDO_WORKSPACE"] = workspace;
         var child = Process.Start(start) ?? throw new IOException();
         try
         {
@@ -177,7 +186,20 @@ public sealed class PackageManager : IDisposable
         foreach (var entry in Scan(true, rejected).Take(16))
         {
             try { result.AddRange(Launch(entry)); }
-            catch (Exception) { rejected(entry.Package.Id); }
+            catch (Exception)
+            {
+                // Older signed Ollama packages queried /tags before registering any actions.
+                // Give a concurrently starting daemon one more attempt until the user upgrades.
+                if (entry.Package.Id == "local.ollama" &&
+                    entry.Package.Publisher == PluginCatalog.Publisher(entry.Package.Id) &&
+                    entry.Package.Version < new Version(1, 1, 0))
+                {
+                    Thread.Sleep(1000);
+                    try { result.AddRange(Launch(entry)); continue; }
+                    catch (Exception) { }
+                }
+                rejected(entry.Package.Id);
+            }
         }
         return result.ToArray();
     }

@@ -24,6 +24,7 @@
   <Folder Name="/extensions/">
     <Project Path="sdk/Relaydo.Pack/Relaydo.Pack.csproj" />
     <Project Path="sdk/Relaydo.Extensions/Relaydo.Extensions.csproj" />
+    <Project Path="samples/OllamaChat/OllamaChat.csproj" />
     <Project Path="samples/WordCount/WordCount.csproj" />
   </Folder>
   <Folder Name="/tests/">

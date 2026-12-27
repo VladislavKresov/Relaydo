@@ -22,7 +22,7 @@ public static class PluginCatalog
     };
 
     public static FeedItem[] Bundled() => RuntimeInformation.RuntimeIdentifier == "win-x64"
-        ? [new("local.ollama", new Version(1, 0, 1), "win-x64", new Uri(Downloads + "v0.3.0-alpha.5/OllamaChat.relaydo"))]
+        ? [new("local.ollama", new Version(1, 1, 0), "win-x64", new Uri(Downloads + "v0.3.0-alpha.8/OllamaChat.relaydo"))]
         : [];
 
     private static bool Approved(FeedItem item) =>

@@ -123,7 +123,7 @@ module PackageControls =
                     | None -> $"Версия {item.Version}"
                 body.Children.Add(TextBlock(Text = version + "   ·   " + item.Runtime, Opacity = 0.75))
                 if item.Id = "local.ollama" then
-                    body.Children.Add(TextBlock(Text = "Общайтесь с локальными моделями с телефона или другого ПК. На этом компьютере нужна запущенная Ollama с установленной моделью.", TextWrapping = TextWrapping.Wrap))
+                    body.Children.Add(TextBlock(Text = "Локальные модели, навыки SKILL.md и инструменты MCP с подтверждением на ПК. После обновления плагина заново разрешите доступ устройствам. История предыдущей версии хранится отдельно.", TextWrapping = TextWrapping.Wrap))
                 let buttons = WrapPanel(ItemSpacing = 8., LineSpacing = 4.)
                 let operation label primary handler =
                     let button = Button(Content = (label: string))
@@ -144,6 +144,18 @@ module PackageControls =
                     if existing.IsNone || update then
                         operation (if update then "Обновить" else "Установить") true (fun () -> PluginCatalog.InstallAsync(manager, item))
                     existing |> Option.iter (fun entry -> operation "Удалить" false (fun () -> Task.Run(fun () -> manager.Uninstall entry)))
+                match existing with
+                | Some entry when item.Id = "local.ollama" && not conflict ->
+                    let folder = manager.Workspace(entry)
+                    if System.IO.Directory.Exists folder then
+                        let openWorkspace = Button(Content = "Навыки и MCP")
+                        openWorkspace.Click.Add(fun _ ->
+                            try
+                                use _shell = System.Diagnostics.Process.Start(System.Diagnostics.ProcessStartInfo(folder, UseShellExecute = true))
+                                ()
+                            with ex -> status.Text <- ex.Message)
+                        buttons.Children.Add openWorkspace
+                | _ -> ()
                 body.Children.Add buttons
                 card.Child <- body
                 curated.Children.Add card

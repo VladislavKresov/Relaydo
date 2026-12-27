@@ -51,11 +51,19 @@ type RemoteEntryViewModel(entry: DirEntry, openDir: string -> unit, download: st
 type ActionGrantViewModel(runtime: AppRuntime, deviceId: string, action: ExtensionAction, report: string -> unit) as this =
     inherit ViewModelBase()
 
-    member _.Label = $"{action.Id} · {action.Title}"
+    member _.Label =
+        let changed =
+            runtime.Peers.TryFind deviceId
+            |> Option.exists (fun peer ->
+                not (peer.ExtensionGrants.Contains action.Key) &&
+                peer.ExtensionGrants |> Seq.exists (fun k -> k.StartsWith(action.Id + "@", StringComparison.Ordinal)))
+        let suffix = if changed then " · версия изменилась, разрешите заново" else ""
+        $"{action.Id} · {action.Title}{suffix}"
     member _.IsChat = ExtensionLayout.tryRead action |> Option.bind _.Chat |> Option.isSome
     member _.Refresh() =
         this.Notify(nameof this.Allowed)
         this.Notify(nameof this.Shared)
+        this.Notify(nameof this.Label)
     member _.Shared
         with get () =
             runtime.Peers.TryFind deviceId
@@ -78,8 +86,9 @@ type ActionFieldViewModel(name: string, value: JsonNode, options: string list) =
     let kind = value.GetValueKind()
     let mutable text = if kind = JsonValueKind.String then value.ToString() else value.ToJsonString()
     let mutable flag = kind = JsonValueKind.True
+    let values = ObservableCollection<string>(options)
     member _.Name = name
-    member _.Options = options
+    member _.Options = values
     member _.Switch = kind = JsonValueKind.True || kind = JsonValueKind.False
     member this.Select = not this.Switch && not options.IsEmpty
     member this.Edit = not this.Switch && not this.Select
@@ -150,6 +159,23 @@ type RemoteActionViewModel(service: AutomationService, deviceId: string, action:
     member _.IsHost = service.IsHost deviceId
     member _.Shared = (service.IsHost deviceId || action.Shared) && (layout |> Option.bind _.Chat).IsSome
     member _.CanOpenPrivate = action.Shared && not (service.IsHost deviceId) && (layout |> Option.bind _.Chat).IsSome
+    member _.ReloadChoicesAsync() =
+        task {
+            let! json = service.LoadChoicesAsync(deviceId, action)
+            let data = (JsonNode.Parse json |> nonNull).AsObject()
+            for field in fields.Value do
+                if field.Select then
+                    match data[field.Name] with
+                    | :? JsonArray as items when items.Count > 0 && items.Count <= 100 ->
+                        let names = items |> Seq.map (fun v -> (nonNull v).GetValue<string>()) |> Seq.toList
+                        if names |> List.forall (fun n -> not (String.IsNullOrWhiteSpace n) && n.Length <= 128 && not (Seq.exists Char.IsControl n)) then
+                            let previous = field.Text
+                            field.Options.Clear()
+                            for n in names do field.Options.Add n
+                            field.Text <- if List.contains previous names then previous else names.Head
+                    | _ -> ()
+            return data["_status"] |> Option.ofObj |> Option.map string |> Option.defaultValue ""
+        }
     member _.PrivateCopy() = RemoteActionViewModel(service, deviceId, { action with Shared = false }, actions)
     member _.RequestAsync(op, id, count, question, before) =
         let input =
@@ -240,9 +266,11 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     let grants = runtime.Extensions.Actions |> List.map (fun action -> ActionGrantViewModel(runtime, deviceId, action, report))
     let remoteActions = ObservableCollection<RemoteActionViewModel>()
     let mutable actionStatus = ""
+    let mutable loadedSession = None
     let refreshActions =
         AsyncRelayCommand(fun () ->
             task {
+                loadedSession <- node.TryGetSession deviceId
                 let previous = Seq.toList remoteActions
                 remoteActions.Clear()
                 this.ActionStatus <- "Загрузка…"
@@ -630,6 +658,11 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
         this.Notify(nameof this.StatusText)
         this.Notify(nameof this.IsOnline)
         this.Notify(nameof this.Name)
+        match node.TryGetSession deviceId with
+        | Some session when this.IsOnline && not refreshActions.IsRunning &&
+                            not (loadedSession |> Option.exists (fun previous -> obj.ReferenceEquals(session, previous))) ->
+            refreshActions.Execute null
+        | _ -> ()
         for grant in grants do grant.Refresh()
         for remote in remoteActions do remote.Refresh()
         this.Notify(nameof this.AllowMessages)

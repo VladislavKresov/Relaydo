@@ -9,6 +9,9 @@
     <PackageVersion Include="FSharp.Core" Version="10.1.401" />
   </ItemGroup>
 
+  <ItemGroup Label="Ollama Chat">
+    <PackageVersion Include="ModelContextProtocol.Core" Version="2.5.0" />
+  </ItemGroup>
   <ItemGroup Label="Network">
     <!-- Always the latest NetSync: Dependabot bumps it, CI also builds against NetSync main. -->
     <PackageVersion Include="NetSync" Version="2.0.0-rc.9" />
