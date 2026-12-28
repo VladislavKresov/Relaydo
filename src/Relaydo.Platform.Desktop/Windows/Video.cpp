@@ -10,6 +10,16 @@
 #include <algorithm>
 #include <cstring>
 #include <memory>
+#include <execution>
+
+// Keep conversions in disjoint row ranges. No network fragments or out-of-order frames.
+template<class Convert>
+static void convertRows(UINT height, Convert convert) {
+    constexpr UINT bands[] = {0,1,2,3,4,5,6,7};
+    std::for_each(std::execution::par, std::begin(bands), std::end(bands), [&](UINT band) {
+        for (UINT y=height*band/8; y<height*(band+1)/8; ++y) convert(y);
+    });
+}
 
 using Microsoft::WRL::ComPtr;
 static void check(HRESULT hr) { if (FAILED(hr)) throw hr; }
@@ -56,7 +66,7 @@ struct Codec {
         check(MFSetAttributeRatio(t.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1));
         check(t->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
         if (avc && encode) {
-            check(t->SetUINT32(MF_MT_AVG_BITRATE, 8000000));
+            check(t->SetUINT32(MF_MT_AVG_BITRATE, w*h > 1280*800 ? 16000000 : 8000000));
             check(t->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Base));
         }
         return t;
@@ -71,8 +81,10 @@ struct Codec {
             if (fmt != MFVideoFormat_NV12) continue;
             UINT x, y;
             check(MFGetAttributeSize(t.Get(), MF_MT_FRAME_SIZE, &x, &y));
-            if (x != w || y != h) throw E_INVALIDARG;
-            stride = (LONG)MFGetAttributeUINT32(t.Get(), MF_MT_DEFAULT_STRIDE, w);
+            // Some decoders expose the coded macroblock height (1088 for 1080p).
+            // Chroma starts after the padded rows, not after the visible rectangle.
+            if (x < w || x > ((w+15)&~15u) || y < h || y > ((h+15)&~15u)) throw E_INVALIDARG;
+            stride = (LONG)MFGetAttributeUINT32(t.Get(), MF_MT_DEFAULT_STRIDE, x);
             if (stride < (LONG)w || stride > 4096) throw E_INVALIDARG;
             rows = y;
             check(transform->SetOutputType(0, t.Get(), 0));
@@ -141,17 +153,19 @@ struct Codec {
         check(buf->Lock(&p, nullptr, nullptr));
         if (encode) {
             // BGRA -> limited range NV12, BT.601.
-            BYTE* uv = p + w*h;
-            for (UINT y=0; y<h; ++y) {
-                for (UINT x=0; x<w; ++x, src+=4) {
-                    int r=src[2], g=src[1], b=src[0];
-                    *p++ = BYTE(((66*r+129*g+25*b+128)>>8)+16);
+            convertRows(h, [&](UINT y) {
+                BYTE* uv = p + w*(h+y/2);
+                BYTE* luma = p + w*y;
+                const BYTE* rgb = src + 4*w*y;
+                for (UINT x=0; x<w; ++x, rgb+=4) {
+                    int r=rgb[2], g=rgb[1], b=rgb[0];
+                    *luma++ = BYTE(((66*r+129*g+25*b+128)>>8)+16);
                     if (((x|y)&1)==0) {
                         *uv++ = BYTE(((-38*r-74*g+112*b+128)>>8)+128);
                         *uv++ = BYTE(((112*r-94*g-18*b+128)>>8)+128);
                     }
                 }
-            }
+            });
         } else std::memcpy(p, src, count);
         check(buf->Unlock());
         check(buf->SetCurrentLength(size));
@@ -192,16 +206,17 @@ struct Codec {
             bool ok = encode ? len<=capacity : (capacity>=w*h*4 && len>=stride*rows*3/2);
             if (ok && encode) std::memcpy(dest,p,len);
             else if (ok) {
-                for (UINT y=0; y<h; ++y) {
+                convertRows(h, [&](UINT y) {
+                    BYTE* pixel = dest + 4*w*y;
                     const BYTE* uv = p+stride*(rows+y/2);
                     for (UINT x=0; x<w; ++x) {
                         int c=298*(int(p[y*stride+x])-16)+128, d=uv[x&~1]-128, e=uv[x|1]-128;
-                        *dest++ = clip((c+516*d)>>8);
-                        *dest++ = clip((c-100*d-208*e)>>8);
-                        *dest++ = clip((c+409*e)>>8);
-                        *dest++ = 255;
+                        *pixel++ = clip((c+516*d)>>8);
+                        *pixel++ = clip((c-100*d-208*e)>>8);
+                        *pixel++ = clip((c+409*e)>>8);
+                        *pixel++ = 255;
                     }
-                }
+                });
             }
             check(buf->Unlock());
             if (!ok) throw E_INVALIDARG;
@@ -214,7 +229,7 @@ struct Codec {
 #define API extern "C" __declspec(dllexport)
 API HRESULT video_open(UINT w, UINT h, int encode, Codec** result) {
     Thread thread;
-    if (!result || w<16 || h<16 || w>1280 || h>1280 || w*h>1280*800 || (w|h)&1) return E_INVALIDARG;
+    if (!result || w<16 || h<16 || w>1920 || h>1920 || w*h>1920*1080 || (w|h)&1) return E_INVALIDARG;
     *result = nullptr;
     try {
         if (!encode) {

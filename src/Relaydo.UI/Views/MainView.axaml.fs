@@ -216,6 +216,9 @@ type MainView() as this =
 
         this.AddHandler(Button.ClickEvent, EventHandler<Interactivity.RoutedEventArgs>(fun _ args ->
             match args.Source, device () with
+            | (:? Button as button), Some peer when button.Classes.Contains "controlSettings" ->
+                peer.RemoteDesktop |> Option.iter (fun s -> s.OpenControlSettings |> Option.ofObj |> Option.iter _.Invoke())
+                args.Handled <- true
             | (:? Button as button), Some peer when button.Classes.Contains "viewScreen" ->
                 peer.RemoteDesktop |> Option.iter (fun service ->
                     panel.Child <- RemoteDesktopPage.create service peer (button.Classes.Contains "controlScreen") closeExtension

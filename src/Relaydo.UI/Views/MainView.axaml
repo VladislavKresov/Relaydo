@@ -361,7 +361,10 @@
                                             </Grid>
                                         </Button>
                                         <Button Classes="viewScreen controlScreen" IsVisible="{Binding CanControl}" IsEnabled="{Binding IsOnline}"
-                                                HorizontalAlignment="Stretch" Content="Запросить управление ПК" Padding="16,12" />
+                                                HorizontalAlignment="Stretch" Content="{Binding ControlLabel}" Padding="16,12" />
+                                        <CheckBox IsVisible="{Binding SupportsFullHD}" IsChecked="{Binding FullHD, Mode=TwoWay}">
+                                            <TextBlock Text="Full HD · до 1920 × 1080" TextWrapping="Wrap" />
+                                        </CheckBox>
                                         <Button Content="{OnPlatform Default='Обновить список', Android=Обновить}" Command="{Binding RefreshActionsCommand}" IsEnabled="{Binding IsOnline}" />
                                         <TextBlock Text="{Binding ActionStatus}" Classes="muted" TextWrapping="Wrap"
                                                    IsVisible="{Binding ActionStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -481,8 +484,12 @@
                                             <TextBlock Text="Запрашивать просмотр экрана с моим подтверждением" TextWrapping="Wrap" />
                                         </CheckBox>
                                         <CheckBox IsVisible="{Binding CanHostControl}" IsEnabled="{Binding AllowScreen}" IsChecked="{Binding AllowControl, Mode=TwoWay}">
-                                            <TextBlock Text="Запрашивать управление мышью и клавиатурой с моим подтверждением" TextWrapping="Wrap" />
+                                            <TextBlock Text="Запрашивать управление с моим подтверждением" TextWrapping="Wrap" />
                                         </CheckBox>
+                                        <StackPanel IsVisible="{Binding HasControlSettings}" Spacing="6">
+                                            <TextBlock Classes="muted" TextWrapping="Wrap" Text="Для управления телефоном включите службу Relaydo в специальных возможностях Android. Каждый сеанс нужно подтвердить отдельно." />
+                                            <Button Classes="controlSettings" Content="Специальные возможности" />
+                                        </StackPanel>
                                         <ItemsControl ItemsSource="{Binding ActionGrants}">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="vm:ActionGrantViewModel">

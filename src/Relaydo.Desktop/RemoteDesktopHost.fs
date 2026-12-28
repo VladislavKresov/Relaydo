@@ -77,6 +77,7 @@ module RemoteDesktopHost =
             } |> ignore
 
     let attach (service: RemoteDesktopService) =
+        service.CaptureShortcuts <- Func<nativeint, Action<int,bool>, IDisposable>(fun hwnd send -> new ViewerShortcuts(hwnd,send))
         let prompt (share: ScreenShare) =
             Dispatcher.UIThread.Post(fun () ->
                 try
@@ -86,5 +87,6 @@ module RemoteDesktopHost =
                     | _ -> share.Stop()
                 with _ -> share.Stop())
         service.SetEncoder(Func<IDesktopEncoder>(WindowsVideo.Encoder))
+        service.SetFullHD(Func<IDesktopEncoder>(WindowsVideo.FullHD),Func<byte[]>(PrimaryScreen.CaptureFullHD))
         service.SetDecoder(Func<int,int,IDesktopDecoder>(fun w h -> WindowsVideo.Decoder(w,h)))
         service.EnableControl(prompt, PrimaryScreen.Capture)

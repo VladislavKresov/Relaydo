@@ -29,7 +29,7 @@ internal sealed class PhoneEncoder : IDesktopEncoder
         {
             using var format = MediaFormat.CreateVideoFormat("video/avc", width, height);
             format.SetInteger("color-format", 0x7f000789); // COLOR_FormatSurface
-            format.SetInteger("bitrate", 6000000);
+            format.SetInteger("bitrate", width*height > 1280*800 ? 12000000 : 6000000);
             format.SetInteger("frame-rate", 60);
             format.SetInteger("i-frame-interval", 1);
             format.SetInteger("max-bframes", 0);
@@ -103,21 +103,34 @@ internal sealed class PhoneDecoder : IDesktopDecoder
 
     public byte[] Decode(byte[] frame)
     {
-        var index = codec.DequeueInputBuffer(12000);
-        if (index < 0) throw new InvalidOperationException();
+        try { return DecodeAccessUnit(frame); }
+        catch (Exception ex)
+        {
+            global::Android.Util.Log.Warn("Relaydo", $"H.264 decoder {width}x{height}: {ex.GetType().Name} {ex.Message}");
+            throw;
+        }
+    }
+
+    private byte[] DecodeAccessUnit(byte[] frame)
+    {
+        var index = codec.DequeueInputBuffer(80000);
+        if (index < 0) throw new InvalidOperationException("No input buffer");
         using var input = codec.GetInputBuffer(index)!;
         input.Clear();
         input.Put(frame);
         codec.QueueInputBuffer(index,0,frame.Length,pts,MediaCodecBufferFlags.None);
         pts += 16667;
-        int id = (int)codec.DequeueOutputBuffer(info,3000);
+        int id = (int)codec.DequeueOutputBuffer(info,8000);
+        if (id == -2) id = (int)codec.DequeueOutputBuffer(info,8000);
         if (id < 0) return [];
         try
         {
             using var image = codec.GetOutputImage(id)!;
             var p = image.GetPlanes()!;
-            if (image.Width != width || image.Height != height || p.Length != 3)
-                throw new InvalidOperationException();
+            using var crop = image.CropRect;
+            if (image.Width < width || image.Height < height || image.Width > ((width+15)&~15) ||
+                image.Height > ((height+15)&~15) || p.Length != 3 || crop?.Left > 0 || crop?.Top > 0)
+                throw new InvalidOperationException($"Unexpected layout {image.Width}x{image.Height}, {p.Length} planes");
             for (int i=0;i<3;i++)
             {
                 using var buf = p[i].Buffer!;
@@ -128,18 +141,23 @@ internal sealed class PhoneDecoder : IDesktopDecoder
             }
             int sy = p[0].RowStride, su = p[1].RowStride, sv = p[2].RowStride;
             int py = p[0].PixelStride, pu = p[1].PixelStride, pv = p[2].PixelStride;
-            int pos = 0;
             static byte Clip(int n) => (byte)Math.Clamp(n>>8,0,255);
-            for (int y=0;y<height;y++)
-            for (int x=0;x<width;x++)
+            System.Threading.Tasks.Parallel.For(0, 4, band =>
             {
-                int c=298*(planes[0][y*sy+x*py]-16)+128;
-                int u=planes[1][y/2*su+x/2*pu]-128, v=planes[2][y/2*sv+x/2*pv]-128;
-                pixels[pos++] = Clip(c+516*u);
-                pixels[pos++] = Clip(c-100*u-208*v);
-                pixels[pos++] = Clip(c+409*v);
-                pixels[pos++] = 255;
-            }
+                int first = band*height/4, end = (band+1)*height/4;
+                int pos = 4*first*width;
+                var (luma,cb,cr) = (planes[0],planes[1],planes[2]);
+                for (int y=first;y<end;y++)
+                for (int x=0;x<width;x++)
+                {
+                    int c=298*(luma[y*sy+x*py]-16)+128;
+                    int u=cb[y/2*su+x/2*pu]-128, v=cr[y/2*sv+x/2*pv]-128;
+                    pixels[pos++] = Clip(c+516*u);
+                    pixels[pos++] = Clip(c-100*u-208*v);
+                    pixels[pos++] = Clip(c+409*v);
+                    pixels[pos++] = 255;
+                }
+            });
             return pixels;
         }
         finally { codec.ReleaseOutputBuffer(id,false); }

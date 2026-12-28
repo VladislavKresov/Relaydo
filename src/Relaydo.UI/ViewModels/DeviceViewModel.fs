@@ -266,6 +266,7 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     let grants = runtime.Extensions.Actions |> List.map (fun action -> ActionGrantViewModel(runtime, deviceId, action, report))
     let remoteActions = ObservableCollection<RemoteActionViewModel>()
     let mutable actionStatus = ""
+    let mutable fullHD = true
     let mutable loadedSession = None
     let refreshActions =
         AsyncRelayCommand(fun () ->
@@ -534,6 +535,13 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     member _.CanViewScreen = runtime.RemoteDesktop |> Option.exists (fun service -> service.CanView deviceId)
     member _.CanShareScreen = runtime.RemoteDesktop |> Option.exists _.CanShare
     member _.CanHostControl = runtime.RemoteDesktop |> Option.exists _.CanHostControl
+    member _.IsPhoneHost = peer () |> Option.exists (fun p -> p.Platform = "Android")
+    member this.ControlLabel = if this.IsPhoneHost then "Запросить управление Android" else "Запросить управление ПК"
+    member _.HasControlSettings = runtime.RemoteDesktop |> Option.exists (fun s -> not (isNull s.OpenControlSettings))
+    member _.SupportsFullHD = runtime.RemoteDesktop |> Option.exists (fun s -> s.CanFullHD deviceId)
+    member _.FullHD
+        with get () = fullHD
+        and set v = this.SetProperty(&fullHD,v) |> ignore
     member _.CanControl = runtime.RemoteDesktop |> Option.exists (fun service -> service.CanControl deviceId)
     member _.AllowControl
         with get () = Permission.has Permission.RemoteControl (permissions ())
@@ -689,6 +697,8 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
         this.Notify(nameof this.AllowScreen)
         this.Notify(nameof this.AllowControl)
         this.Notify(nameof this.CanControl)
+        this.Notify(nameof this.SupportsFullHD)
+        this.Notify(nameof this.ControlLabel)
         this.Notify(nameof this.CanViewScreen)
         this.Notify(nameof this.AllowReceiveFiles)
         this.Notify(nameof this.AllowBrowse)

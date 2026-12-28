@@ -23,26 +23,32 @@ public static class PrimaryScreen
         Check(GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), InputDesktop,
             out int active, sizeof(int), out _) && active != 0);
 
-    internal static (int, int) VideoSize()
+    private static double Scale(int w, int h, bool fullHD) =>
+        fullHD ? Math.Min(1, Math.Min(1920.0 / Math.Max(w,h), 1080.0 / Math.Min(w,h)))
+               : Math.Min(1, Math.Min(1280.0 / w, 800.0 / h));
+
+    internal static (int, int) VideoSize(bool fullHD)
     {
         int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
         Check(w > 0 && h > 0);
-        double scale = Math.Min(1, Math.Min(1280.0 / w, 800.0 / h));
-        return ((int)(w * scale) & ~15, (int)(h * scale) & ~15);
+        double scale = Scale(w,h,fullHD);
+        int mask = fullHD ? ~1 : ~15;
+        return ((int)Math.Round(w * scale) & mask, (int)Math.Round(h * scale) & mask);
     }
 
-    public static byte[] Capture() => CaptureVideo(0, 0, null);
+    public static byte[] Capture() => CaptureVideo(0, 0, false, null);
+    public static byte[] CaptureFullHD() => CaptureVideo(0, 0, true, null);
 
-    internal static byte[] CaptureVideo(int targetWidth, int targetHeight, Func<IntPtr, byte[]>? encode)
+    internal static byte[] CaptureVideo(int targetWidth, int targetHeight, bool fullHD, Func<IntPtr, byte[]>? encode)
     {
         CheckDesktop();
         int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
         Check(w > 0 && h > 0);
-        double scale = Math.Min(1, Math.Min(1280.0 / w, 800.0 / h));
+        double scale = Scale(w,h,fullHD);
         int width = Math.Max(1, (int)(w * scale)), height = Math.Max(1, (int)(h * scale));
         if (encode != null)
         {
-            Check(VideoSize() == (targetWidth, targetHeight));
+            Check(VideoSize(fullHD) == (targetWidth, targetHeight));
             width = targetWidth;
             height = targetHeight;
         }
@@ -64,7 +70,9 @@ public static class PrimaryScreen
             Check(previous != IntPtr.Zero);
             SetStretchBltMode(memory, encode != null ? 3 : Halftone);
             SetBrushOrgEx(memory, 0, 0, IntPtr.Zero);
-            Check(StretchBlt(memory, 0, 0, width, height, screen, 0, 0, w, h, Copy | CaptureLayered));
+            Check(width == w && height == h
+                ? BitBlt(memory, 0, 0, w, h, screen, 0, 0, Copy | CaptureLayered)
+                : StretchBlt(memory, 0, 0, width, height, screen, 0, 0, w, h, Copy | CaptureLayered));
             var cursor = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
             if (GetCursorInfo(ref cursor) && cursor.Flags == 1 && cursor.X >= 0 && cursor.X < w && cursor.Y >= 0 && cursor.Y < h)
             {
@@ -76,7 +84,7 @@ public static class PrimaryScreen
             if (encode != null) return encode(pixels);
             var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
             using var image = SKImage.FromPixels(info, pixels, width * 4);
-            for (int quality = 78; quality >= 30; quality -= 24)
+            for (int quality = 86; quality >= 14; quality -= 18)
             {
                 using var jpeg = image.Encode(SKEncodedImageFormat.Jpeg, quality);
                 if (jpeg is { Size: > 0 and <= MaxFrame }) return jpeg.ToArray();
@@ -108,6 +116,7 @@ public static class PrimaryScreen
     }
 
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("gdi32.dll")] private static extern bool BitBlt(IntPtr target, int x, int y, int w, int h, IntPtr source, int sx, int sy, uint rop);
     [DllImport("user32.dll")] private static extern IntPtr GetThreadDesktop(uint thread);
     [DllImport("user32.dll")] private static extern bool GetUserObjectInformationW(IntPtr desktop, int index, out int value, int size, out int needed);
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);

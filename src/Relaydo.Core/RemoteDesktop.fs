@@ -196,7 +196,7 @@ type internal FrameWindow() =
 
 /// A one-time invitation on the host. The UI keeps its indicator open until Ended.
 [<Sealed>]
-type ScreenShare internal (context: RpcContext, id: Guid, control: bool) =
+type ScreenShare internal (context: RpcContext, id: Guid, control: bool, fullHD: bool) =
     let decision = TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
     let ended = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
     let mutable lastRequest = Environment.TickCount64
@@ -204,6 +204,7 @@ type ScreenShare internal (context: RpcContext, id: Guid, control: bool) =
     let mutable input: IDesktopInput option = None
     member val internal Window = FrameWindow()
     member _.Control = control
+    member _.FullHD = fullHD
     member _.DeviceId = context.Peer.DeviceId
     member _.Name = context.Peer.Name
     member _.Relayed = context.Session.IsRelayed
@@ -254,6 +255,7 @@ type RemoteDesktopService(node: Node) =
     let controlMethod = "desktop.v2.control"
     let mutable controls = false
     let mutable encoder: Func<IDesktopEncoder> option = None
+    let mutable high: (Func<IDesktopEncoder> * Func<byte[]>) option = None
     let mutable decoder: Func<int,int,IDesktopDecoder> option = None
     let maxFrame = 512 * 1024
     let gate = obj()
@@ -302,8 +304,10 @@ type RemoteDesktopService(node: Node) =
 
     let start control (prompt: ScreenShare -> unit) (ctx: RpcContext) (payload: byte[]) =
         task {
-            if payload.Length <> 16 then invalidOp "Неверный запрос просмотра"
-            let share = ScreenShare(ctx, Guid payload, control)
+            // Legacy viewers always send just a GUID and must never receive larger frames.
+            let fullHD = high.IsSome && payload.Length = 17 && payload[16] = 1uy
+            if not fullHD && payload.Length <> 16 then invalidOp "Неверный запрос просмотра"
+            let share = ScreenShare(ctx, Guid(payload.AsSpan(0,16)), control, fullHD)
             check share
             lock gate (fun () ->
                 if stopped || current |> Option.exists (fun old -> not old.Ended.IsCompleted) then
@@ -364,7 +368,11 @@ type RemoteDesktopService(node: Node) =
                     try
                         check share
                         share.Touch()
-                        let data = window.Capture(payload[20] = 1uy, encoder, capture)
+                        let factory, jpeg =
+                            match high with
+                            | Some (f, snapshot) when share.FullHD -> Some f, snapshot.Invoke
+                            | _ -> encoder, capture
+                        let data = window.Capture(payload[20] = 1uy, factory, jpeg)
                         if data.Length < 2 || data.Length > maxFrame + 5 then invalidOp "Неверный размер кадра"
                         check share
                         return data
@@ -456,6 +464,16 @@ type RemoteDesktopService(node: Node) =
         |> Option.exists (fun info -> List.contains "desktop-control/2" info.Capabilities)
     member _.SetDecoder(factory: Func<int,int,IDesktopDecoder>) = decoder <- Some factory
     member _.SetEncoder(factory: Func<IDesktopEncoder>) = encoder <- Some factory
+    member _.SetFullHD(factory: Func<IDesktopEncoder>, jpeg: Func<byte[]>) =
+        high <- Some(factory, jpeg)
+        node.AddCapability "desktop-fhd/1"
+    member _.CanFullHD(deviceId) =
+        node.TryGetSession deviceId |> Option.bind _.PeerInfo
+        |> Option.exists (fun info -> List.contains "desktop-fhd/1" info.Capabilities)
+
+    // Platform hooks are present only when the corresponding UI is available.
+    member val OpenControlSettings: Action | null = null with get,set
+    member val CaptureShortcuts: Func<nativeint, Action<int,bool>, IDisposable> | null = null with get,set
     member _.CanView(deviceId) =
         node.TryGetSession deviceId |> Option.bind _.PeerInfo
         |> Option.exists (fun info -> List.contains capability info.Capabilities)
@@ -484,7 +502,7 @@ type RemoteDesktopService(node: Node) =
     member _.EndViewing() =
         lock gate (fun () -> viewer |> Option.iter (fun c -> c.Cancel()))
 
-    member private this.Watch(deviceId, modern, control, ready: DesktopController -> unit, display: DesktopFrame -> Task, cancellation: CancellationToken) =
+    member private this.Watch(deviceId, modern, fullHD, control, ready: DesktopController -> unit, display: DesktopFrame -> Task, cancellation: CancellationToken) =
         task {
             use linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, shutdown.Token)
             let ct = linked.Token
@@ -507,7 +525,9 @@ type RemoteDesktopService(node: Node) =
             try
                 try
                     let methodName = if control then controlMethod else startMethod
-                    let! _ = session.CallAsync(methodName, id.ToByteArray(), TimeSpan.FromSeconds 35., ct)
+                    let large = modern && fullHD && this.CanFullHD deviceId
+                    let invitation = if large then Array.append (id.ToByteArray()) [|1uy|] else id.ToByteArray()
+                    let! _ = session.CallAsync(methodName, invitation, TimeSpan.FromSeconds 35., ct)
                     if control then ready (DesktopController(session, id, linked))
                     let streaming =
                         modern && (session.PeerInfo |> Option.exists (fun info -> List.contains "desktop-stream/2" info.Capabilities))
@@ -539,8 +559,9 @@ type RemoteDesktopService(node: Node) =
                                     if video then
                                         let width = int (BinaryPrimitives.ReadUInt16LittleEndian(ReadOnlySpan<byte>(packet, 1, 2)))
                                         let height = int (BinaryPrimitives.ReadUInt16LittleEndian(ReadOnlySpan<byte>(packet, 3, 2)))
-                                        if width < 16 || height < 16 || width > 1280 || height > 1280 ||
-                                           width*height > 1280*800 || width%2 <> 0 || height%2 <> 0 then
+                                        let side, area = if large then 1920,1920*1080 else 1280,1280*800
+                                        if width < 16 || height < 16 || width > side || height > side ||
+                                           width*height > area || width%2 <> 0 || height%2 <> 0 then
                                             invalidOp "Недопустимый размер видео"
                                         let! pixels = Task.Run(fun () ->
                                             try
@@ -573,7 +594,7 @@ type RemoteDesktopService(node: Node) =
                             ct.ThrowIfCancellationRequested()
                             do! display { Bytes = bytes; Width = 0; Height = 0; Reliable = reliable }
                 with :? RpcException as ex when ex.Status = RpcStatus.Forbidden ->
-                    invalidOp (if control then "На ПК разрешите этому устройству просмотр и управление." else "Откройте карточку этого устройства на хосте и разрешите запросы просмотра.")
+                    invalidOp (if control then "На хосте разрешите этому устройству просмотр и управление." else "Откройте карточку этого устройства на хосте и разрешите запросы просмотра.")
             finally
                 linked.Cancel()
                 lock gate (fun () -> viewer <- None)
@@ -582,10 +603,13 @@ type RemoteDesktopService(node: Node) =
         }
 
     member this.WatchAsync(deviceId, display: byte[] -> bool -> Task, cancellation) =
-        this.Watch(deviceId, false, false, ignore, (fun f -> display f.Bytes f.Reliable), cancellation)
+        this.Watch(deviceId, false, false, false, ignore, (fun f -> display f.Bytes f.Reliable), cancellation)
 
     member this.ConnectAsync(deviceId, control, ready, display, cancellation) =
-        this.Watch(deviceId, true, control, ready, display, cancellation)
+        this.Watch(deviceId, true, true, control, ready, display, cancellation)
+
+    member this.ConnectAsync(deviceId, control, fullHD, ready, display, cancellation) =
+        this.Watch(deviceId, true, fullHD, control, ready, display, cancellation)
 
     member this.StopAsync() =
         lock gate (fun () -> stopped <- true)

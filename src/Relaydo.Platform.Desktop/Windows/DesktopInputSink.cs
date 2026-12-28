@@ -35,8 +35,8 @@ public sealed class DesktopInputSink : IDesktopInput
                 Mouse(e.X, e.Y, 0x8801, (short)v);
                 break;
             case InputKind.KeyDown:
-                if (v is 8 or 9 or 13 or >= 16 and <= 20 or 27 or >= 32 and <= 40 or 45 or 46
-                    or >= 48 and <= 57 or >= 65 and <= 90 or >= 96 and <= 123
+                if (v is 8 or 9 or 13 or >= 16 and <= 20 or 27 or >= 32 and <= 40 or 44 or 45 or 46
+                    or >= 48 and <= 57 or >= 65 and <= 93 or >= 96 and <= 123 or 144 or 145
                     or >= 160 and <= 165 or >= 186 and <= 192 or >= 219 and <= 222)
                 {
                     keys.Add(v);
@@ -59,7 +59,7 @@ public sealed class DesktopInputSink : IDesktopInput
 
     private static void Key(int key, bool up) =>
         Send(new Input { Type = 1, Vk = (ushort)key,
-            KeyFlags = (up ? 2u : 0u) | (key is >= 33 and <= 40 or 45 or 46 or 163 or 165 ? 1u : 0u) });
+            KeyFlags = (up ? 2u : 0u) | (key is >= 33 and <= 40 or 44 or 45 or 46 or 91 or 92 or 93 or 111 or 144 or 163 or 165 ? 1u : 0u) });
 
     private void Release()
     {

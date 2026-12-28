@@ -34,12 +34,24 @@ public sealed class ScreenService : Service
     private ImageReader? reader;
     private ProjectionCallback? callback;
     private int width, height;
+    private int screenWidth, screenHeight;
     private byte[]? last;
 
     internal static void Attach(RemoteDesktopService service)
     {
-        service.EnableSharing(FuncConvert.FromAction<ScreenShare>(Invite),
+        service.EnableControl(FuncConvert.FromAction<ScreenShare>(Invite),
             FuncConvert.FromFunc<byte[]>(() => Active.Jpeg()));
+        service.SetFullHD(() => Active.Encoder(),() => Active.Jpeg());
+        service.OpenControlSettings = () =>
+        {
+            if (foreground is not { } activity) return;
+            try { activity.StartActivity(new Intent(global::Android.Provider.Settings.ActionAccessibilitySettings)); }
+            catch (ActivityNotFoundException)
+            {
+                global::Android.Widget.Toast.MakeText(activity,"Откройте настройки специальных возможностей Android.",
+                    global::Android.Widget.ToastLength.Long)?.Show();
+            }
+        };
         service.SetEncoder(() => Active.Encoder());
         service.SetDecoder((w,h) => new PhoneDecoder(w,h));
     }
@@ -56,6 +68,8 @@ public sealed class ScreenService : Service
         var activity = foreground;
         if (activity == null || !MainActivity.IsFocused)
             throw new InvalidOperationException("Откройте Relaydo на телефоне и повторите запрос.");
+        if (request.Control && !RemoteGestures.Available)
+            throw new InvalidOperationException("На телефоне откройте «Ещё» → «Специальные возможности», включите службу Relaydo и повторите запрос.");
         activity.RunOnUiThread(async () =>
         {
             if (request.Ended.IsCompleted || activity != foreground || selecting != null || current != null)
@@ -66,11 +80,14 @@ public sealed class ScreenService : Service
             pending = request;
             try
             {
+                var warning = request.Control
+                    ? "Пользователь увидит весь экран, сможет нажимать кнопки, открывать приложения и вводить текст. Подтверждайте только знакомое устройство. Показ можно остановить в уведомлении Relaydo."
+                    : "Будет видно выбранное окно или весь экран, включая уведомления. Управление недоступно.";
                 var dlg = new AlertDialog.Builder(activity)
-                    .SetTitle("Показать экран устройства?")!
-                    .SetMessage($"{request.Name}\nКод устройства  {Relaydo.ViewModels.Format.shortId(request.DeviceId)}\n\nПользователь увидит выбранное окно или весь экран, включая уведомления. Управление недоступно.")!
+                    .SetTitle(request.Control ? "Разрешить управление телефоном?" : "Показать экран устройства?")!
+                    .SetMessage($"{request.Name}\nКод устройства  {Relaydo.ViewModels.Format.shortId(request.DeviceId)}\n\n{warning}")!
                     .SetNegativeButton("Отклонить", (_,_) => request.Stop())!
-                    .SetPositiveButton("Продолжить", (_,_) =>
+                    .SetPositiveButton(request.Control ? "Разрешить управление" : "Продолжить", (_,_) =>
                     {
                         if (request.Ended.IsCompleted || pending != request) return;
                         try
@@ -109,7 +126,10 @@ public sealed class ScreenService : Service
         try
         {
             var manager = (MediaProjectionManager)activity.GetSystemService(MediaProjectionService)!;
-            activity.StartActivityForResult(manager.CreateScreenCaptureIntent(), Request);
+            var intent = selecting.Control && OperatingSystem.IsAndroidVersionAtLeast(34)
+                ? manager.CreateScreenCaptureIntent(MediaProjectionConfig.CreateConfigForDefaultDisplay())
+                : manager.CreateScreenCaptureIntent();
+            activity.StartActivityForResult(intent, Request);
         }
         catch { selecting.Stop(); selecting = null; }
     }
@@ -141,7 +161,7 @@ public sealed class ScreenService : Service
         return new Notification.Builder(this, Channel)
             .SetSmallIcon(Resource.Drawable.icon)
             .SetOngoing(true)
-            .SetContentTitle("Relaydo · Идёт показ экрана")
+            .SetContentTitle(share!.Control ? "Relaydo · Удалённое управление" : "Relaydo · Идёт показ экрана")
             .SetContentText(share!.Name)
             .AddAction(new Notification.Action.Builder((global::Android.Graphics.Drawables.Icon?)null,"Остановить",stop).Build())
             .Build();
@@ -181,21 +201,40 @@ public sealed class ScreenService : Service
             callback = new ProjectionCallback(this);
             projection.RegisterCallback(callback, new Handler(Looper.MainLooper!));
             var metrics = Resources!.DisplayMetrics!;
-            var scale = Math.Min(1, Math.Min(1280.0/Math.Max(metrics.WidthPixels,metrics.HeightPixels),
-                                               800.0/Math.Min(metrics.WidthPixels,metrics.HeightPixels)));
-            width = Math.Max(16, (int)(metrics.WidthPixels*scale) & ~15);
-            height = Math.Max(16, (int)(metrics.HeightPixels*scale) & ~15);
+            var activity = foreground ?? throw new InvalidOperationException();
+            var windows = activity.WindowManager!;
+            if (OperatingSystem.IsAndroidVersionAtLeast(30))
+            {
+                var bounds = windows.MaximumWindowMetrics!.Bounds;
+                screenWidth = bounds.Width();
+                screenHeight = bounds.Height();
+            }
+            else
+            {
+                using var size = new Point();
+                windows.DefaultDisplay!.GetRealSize(size);
+                screenWidth = size.X;
+                screenHeight = size.Y;
+            }
+            var scale = Math.Min(1, Math.Min((share.FullHD ? 1920.0 : 1280.0)/Math.Max(screenWidth,screenHeight),
+                                             (share.FullHD ? 1080.0 : 800.0)/Math.Min(screenWidth,screenHeight)));
+            width = Math.Max(16, (int)Math.Round(screenWidth*scale) & ~1);
+            height = Math.Max(16, (int)Math.Round(screenHeight*scale) & ~1);
             reader = ImageReader.NewInstance(width,height,(ImageFormatType)Format.Rgba8888,3);
             display = projection.CreateVirtualDisplay("Relaydo",width,height,(int)metrics.DensityDpi,
                 (DisplayFlags)16 /* VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR */,reader!.Surface,null,null) ?? throw new InvalidOperationException();
-            if (!share.Approve()) throw new InvalidOperationException();
-            var dlg = new AlertDialog.Builder(foreground ?? throw new InvalidOperationException())
-                .SetTitle("Идёт показ экрана")!
+            var dlg = new AlertDialog.Builder(activity)
+                .SetTitle(share.Control ? "Идёт удалённое управление" : "Идёт показ экрана")!
                 .SetMessage(share.Name + "\nМожно свернуть Relaydo и открыть нужное приложение.")!
                 .SetPositiveButton("Остановить", (_,_) => Shutdown())!.Create()!;
             dlg.CancelEvent += (_,_) => Shutdown();
             prompt = dlg;
             dlg.Show();
+            Check();
+            var approved = share.Control
+                ? share.ApproveControl(RemoteGestures.Begin(share,screenWidth,screenHeight,Check))
+                : share.Approve();
+            if (!approved) Shutdown();
         }
         catch (Exception ex)
         {
@@ -208,6 +247,19 @@ public sealed class ScreenService : Service
     private sealed class ProjectionCallback(ScreenService owner) : MediaProjection.Callback
     {
         public override void OnStop() => owner.Shutdown();
+        public override void OnCapturedContentResize(int width, int height)
+        {
+            // A cropped app or a changed orientation cannot be mapped to this input surface.
+            if (owner.share?.Control == true && (width != owner.screenWidth || height != owner.screenHeight))
+                owner.Shutdown();
+        }
+    }
+
+    public override void OnConfigurationChanged(global::Android.Content.Res.Configuration? newConfig)
+    {
+        base.OnConfigurationChanged(newConfig);
+        if (newConfig != null && share?.Control == true && (screenWidth > screenHeight) !=
+            (newConfig.Orientation == global::Android.Content.Res.Orientation.Landscape)) Shutdown();
     }
 
     private void Check()
@@ -258,7 +310,7 @@ public sealed class ScreenService : Service
                     using var pixels = SKData.CreateCopy(bytes);
                     using var frame = SKImage.FromPixels(new SKImageInfo(width,height,SKColorType.Rgba8888,SKAlphaType.Opaque),
                         pixels,plane.RowStride);
-                    for (int quality=76;quality>=28;quality-=24)
+                    for (int quality=84;quality>=12;quality-=18)
                     {
                         using var jpg = frame.Encode(SKEncodedImageFormat.Jpeg,quality);
                         if (jpg is { Size: > 0 and <= 524288 }) return last = jpg.ToArray();

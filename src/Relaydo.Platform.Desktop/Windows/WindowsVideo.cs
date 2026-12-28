@@ -11,26 +11,30 @@ public sealed class WindowsVideo : IDesktopEncoder, IDesktopDecoder
     private IntPtr codec;
     private readonly byte[] buffer;
     private readonly bool encoding;
+    private readonly bool fullHD;
     public int Width { get; }
     public int Height { get; }
 
-    private WindowsVideo(int width, int height, bool encode)
+    private WindowsVideo(int width, int height, bool encode, bool fullHD = false)
     {
+        this.fullHD = fullHD;
         (Width, Height, encoding) = (width, height, encode);
         buffer = new byte[encode ? 512 * 1024 : width * height * 4];
         Marshal.ThrowExceptionForHR(video_open(width, height, encode ? 1 : 0, out codec));
         if (encode) timeBeginPeriod(1);
     }
 
-    public static IDesktopEncoder Encoder()
+    public static IDesktopEncoder Encoder() => CreateEncoder(false);
+    public static IDesktopEncoder FullHD() => CreateEncoder(true);
+    private static IDesktopEncoder CreateEncoder(bool fullHD)
     {
-        var (w, h) = PrimaryScreen.VideoSize();
-        return new WindowsVideo(w, h, true);
+        var (w, h) = PrimaryScreen.VideoSize(fullHD);
+        return new WindowsVideo(w, h, true, fullHD);
     }
 
     public static IDesktopDecoder Decoder(int width, int height) => new WindowsVideo(width, height, false);
 
-    public byte[] Capture() => PrimaryScreen.CaptureVideo(Width, Height, ptr =>
+    public byte[] Capture() => PrimaryScreen.CaptureVideo(Width, Height, fullHD, ptr =>
     {
         int n = Process(ptr, Width * Height * 4);
         return buffer.AsSpan(0, n).ToArray();

@@ -302,3 +302,74 @@ let ``view only approval cannot become control despite both permissions`` () =
         let! _ = viewer.Node.CallAsync(host.Id, "desktop.v1.stop",id)
         do! sharing.StopAsync()
     }
+
+[<Fact>]
+let ``zoom follows its anchor, clamps pan and maps into remote pixels without letterboxing`` () =
+    let view = DesktopViewport()
+    view.Resize(360.,640.,1920.,1080.)
+    Assert.False(view.Contains(100.,50.))
+    Assert.Equal((32768us,32768us),view.Map(180.,320.))
+    let point = view.Map(120.,310.)
+    view.Transform(4.,120.,310.,120.,310.)
+    Assert.Equal(point,view.Map(120.,310.))
+    view.Transform(1.,120.,310.,155.,340.)
+    Assert.Equal(point,view.Map(155.,340.))
+    view.Transform(1.,0.,0.,-5000.,-5000.)
+    Assert.Equal((65535us,65535us),view.Map(360.,640.))
+    view.SetZoom(1.)
+    Assert.Equal(360.,view.Width,5)
+    Assert.Equal((32768us,32768us),view.Map(180.,320.))
+    view.Resize(1000.,600.,1080.,1920.)
+    Assert.False(view.Contains(10.,200.))
+    view.ActualSize()
+    Assert.Equal(1080.,view.Width,5)
+    Assert.Equal(1920.,view.Height,5)
+    Assert.Equal((32768us,32768us),view.Map(500.,300.))
+
+[<Theory>]
+[<InlineData(true,true)>]
+[<InlineData(true,false)>]
+[<InlineData(false,true)>]
+let ``only negotiated viewers receive full HD and older hosts keep their capture size`` (capable:bool, prefer:bool) =
+    task {
+        use dirA = new TestDirectory()
+        use dirB = new TestDirectory()
+        use host = new TestNode(dirA.Path,"Host")
+        use viewer = new TestNode(dirB.Path,"Viewer")
+        let sharing,viewing = RemoteDesktopService(host.Node),RemoteDesktopService(viewer.Node)
+        let large = capable && prefer
+        let mutable consent = false
+        let mutable disposed = false
+        if capable then
+            sharing.SetFullHD((fun () ->
+                { new IDesktopEncoder with
+                    member _.Width = 1920
+                    member _.Height = 1080
+                    member _.Capture() = [|42uy|]
+                    member _.Dispose() = disposed <- true }), (fun () -> failwith "expected hardware"))
+        viewing.SetDecoder(fun w h ->
+            { new IDesktopDecoder with
+                member _.Decode bytes = Array.create (w*h*4) bytes[0]
+                member _.Dispose() = () })
+        sharing.EnableSharing((fun s -> consent <- s.FullHD; s.Approve() |> ignore),fun () -> [|7uy|])
+        do! host.StartAsync()
+        do! viewer.StartAsync()
+        let! _ = pairByCode host viewer
+        grant host viewer
+        Assert.Equal(capable,viewing.CanFullHD host.Id)
+        use cancel = new CancellationTokenSource(timeout)
+        let mutable shown = false
+        let display (f:DesktopFrame) =
+            Assert.Equal(large,f.Video)
+            Assert.Equal((if large then 42uy else 7uy),f.Bytes[0])
+            if large then Assert.Equal((1920,1080),(f.Width,f.Height))
+            shown <- true
+            cancel.Cancel()
+            Task.CompletedTask
+        do! viewing.ConnectAsync(host.Id,false,prefer,ignore,display,cancel.Token)
+        Assert.True(shown)
+        Assert.Equal(large,consent)
+        if large then do! waitUntil "encoder disposed" timeout (fun () -> disposed)
+        do! sharing.StopAsync()
+        do! viewing.StopAsync()
+    }
