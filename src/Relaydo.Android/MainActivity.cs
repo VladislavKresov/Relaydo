@@ -34,6 +34,30 @@ public class MainActivity : AvaloniaMainActivity
 
     internal static bool IsFocused => focused;
 
+    protected override void OnResume()
+    {
+        base.OnResume();
+        ScreenService.Resume(this);
+    }
+
+    protected override void OnPause()
+    {
+        ScreenService.Pause(this);
+        base.OnPause();
+    }
+
+    protected override void OnActivityResult(int requestCode, Result resultCode, Intent? data)
+    {
+        base.OnActivityResult(requestCode,resultCode,data);
+        ScreenService.ResultReceived(this,requestCode,resultCode,data);
+    }
+
+    public override void OnRequestPermissionsResult(int requestCode, string[] permissions, global::Android.Content.PM.Permission[] grantResults)
+    {
+        base.OnRequestPermissionsResult(requestCode,permissions,grantResults);
+        if (requestCode == 5482) ScreenService.Select(this);
+    }
+
     protected override void OnStart()
     {
         base.OnStart();

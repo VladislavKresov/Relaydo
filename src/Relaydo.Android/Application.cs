@@ -28,6 +28,7 @@ public class Application : AvaloniaAndroidApplication<App>
             new AndroidKeyStoreKeyStore(System.IO.Path.Combine(dataDir, "keys")),
             new ILoggerProvider[] { new LogcatLoggerProvider() });
         var runtime = AppRuntime.Initialize(platform);
+        if (runtime.RemoteDesktop is { } desktop) ScreenService.Attach(desktop.Value);
         if (runtime.Clipboard is { } clipboard)
             clipboard.Value.AttachClipboard(new AndroidClipboard(this));
 

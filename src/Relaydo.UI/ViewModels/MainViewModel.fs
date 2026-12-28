@@ -212,7 +212,7 @@ type MainViewModel(runtime: AppRuntime option) as this =
                         paired.Add i
                         i
                 item.Name <- r.Name
-                item.Platform <- r.Platform
+                item.Platform <- if r.Name = r.TechnicalName then r.Platform else $"{r.Platform} · {r.TechnicalName}"
                 item.Status <- n.Status r.DeviceId
                 item.Unread <- runtime |> Option.bind (fun rt -> rt.Chat) |> Option.map (fun chat -> chat.Unread r.DeviceId) |> Option.defaultValue 0
                 item.Detail <-
@@ -253,6 +253,7 @@ type MainViewModel(runtime: AppRuntime option) as this =
             | null -> ()
             | d when records |> List.exists (fun r -> r.DeviceId = d.DeviceId) ->
                 if selectedTab = 1 then d.Refresh()
+                this.Notify(nameof this.DeviceTabHeader)
             | _ ->
                 this.SelectedDevice <- null
                 if selectedTab = 1 then this.SelectedTab <- 0
@@ -392,6 +393,16 @@ type MainViewModel(runtime: AppRuntime option) as this =
 
     // ---- this device
     member _.DeviceName = runtime |> Option.map (fun r -> r.DeviceName) |> Option.defaultValue "Мой компьютер"
+    member _.TechnicalName = runtime |> Option.map (fun r -> r.Platform.DefaultDeviceName) |> Option.defaultValue ""
+    member _.RenameDevice(value) =
+        try
+            runtime |> Option.iter (fun r -> r.RenameDevice value)
+            this.Notify(nameof this.DeviceName)
+            setStatus "Имя устройства обновлено"
+            true
+        with ex ->
+            setStatus ex.Message
+            false
     member _.DeviceId = runtime |> Option.map (fun r -> r.Identity.DeviceId) |> Option.defaultValue "SHA256:00:11:22:33:…"
     member this.ShortId = Format.shortId this.DeviceId
     member _.PlatformName = runtime |> Option.map (fun r -> r.Platform.PlatformName) |> Option.defaultValue "Design"

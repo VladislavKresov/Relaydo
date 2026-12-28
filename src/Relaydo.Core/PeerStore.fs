@@ -46,6 +46,7 @@ type PeerRecord =
     { DeviceId: string
       PublicKey: byte[]
       Name: string
+      TechnicalName: string
       Platform: string
       PairedAt: DateTimeOffset
       LastSeen: DateTimeOffset option
@@ -87,6 +88,7 @@ type PeerStore(path: string, keyStore: IKeyStore) =
         o["deviceId"] <- JsonValue.Create r.DeviceId
         o["publicKey"] <- JsonValue.Create(Convert.ToBase64String r.PublicKey)
         o["name"] <- JsonValue.Create r.Name
+        o["technicalName"] <- JsonValue.Create r.TechnicalName
         o["platform"] <- JsonValue.Create r.Platform
         o["pairedAt"] <- JsonValue.Create(r.PairedAt.ToString "O")
         match r.LastSeen with
@@ -153,6 +155,7 @@ type PeerStore(path: string, keyStore: IKeyStore) =
                         { DeviceId = NetIdentity.GetFingerprint publicKey // derived, never trusted from the file
                           PublicKey = publicKey
                           Name = name
+                          TechnicalName = str o "technicalName" |> Option.defaultValue name
                           Platform = str o "platform" |> Option.defaultValue ""
                           PairedAt =
                             str o "pairedAt"

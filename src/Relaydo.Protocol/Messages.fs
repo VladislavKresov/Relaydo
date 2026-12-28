@@ -24,6 +24,7 @@ type ConnectHello =
 type PeerInfo =
     { PublicKey: byte[]
       DeviceName: string
+      TechnicalName: string
       Platform: string
       AppVersion: string
       /// Port this device's server listens on (0 when it doesn't listen).
@@ -137,6 +138,8 @@ module Message =
             w.WriteVarUInt(uint32 info.ListenPort) |> ignore
             Codec.writeList w Wire.MaxAddresses (fun w a -> Codec.writeString w 64 a) info.Addresses
             Codec.writeList w 64 (fun w c -> Codec.writeString w 64 c) info.Capabilities
+            // Optional tail: v1 readers stop after capabilities. Never included in LAN beacons.
+            Codec.writeString w Wire.MaxNameLength info.TechnicalName
         | PairingAccepted token ->
             w.WriteVarUInt IdPairingAccepted |> ignore
             Codec.writeSecret w token
@@ -171,10 +174,12 @@ module Message =
                     if port > 65535u then Codec.violation "Port out of range"
                     let addresses = Codec.readList r Wire.MaxAddresses (fun r -> Codec.readString r 64)
                     let caps = Codec.readList r 64 (fun r -> Codec.readString r 64)
+                    let technical = if r.Remaining > 0 then Codec.readString r Wire.MaxNameLength else name
                     Decoded(
                         Info
                             { PublicKey = key
                               DeviceName = name
+                              TechnicalName = technical
                               Platform = platform
                               AppVersion = version
                               ListenPort = int port

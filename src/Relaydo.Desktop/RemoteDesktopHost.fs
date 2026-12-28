@@ -20,14 +20,15 @@ module RemoteDesktopHost =
         let code = Format.shortId share.DeviceId
         let route = if share.Relayed then "через посредника" else "напрямую"
         let body = StackPanel(Margin = Thickness 22., Spacing = 12.)
-        let title = TextBlock(Text = "Показать основной экран?", FontSize = 21., FontWeight = FontWeight.SemiBold)
+        let title = TextBlock(Text = (if share.Control then "Разрешить управление ПК?" else "Показать основной экран?"), FontSize = 21., FontWeight = FontWeight.SemiBold)
         let name = TextBlock(Text = share.Name, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 17.)
         let info = TextBlock(Text = $"Код устройства  {code}   ·   {route}", Opacity = 0.8)
-        let warning = TextBlock(Text = "Будут видны все окна и уведомления на основном мониторе. Управление мышью и клавиатурой недоступно.",
+        let warning = TextBlock(Text = (if share.Control then "Устройство увидит экран и сможет управлять мышью и клавиатурой, открывать приложения и менять файлы. Подтверждайте только знакомое устройство."
+                                        else "Будут видны все окна и уведомления на основном мониторе. Управление мышью и клавиатурой недоступно."),
                                 TextWrapping = TextWrapping.Wrap)
         let actions = StackPanel(Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 10.)
         let reject = Button(Content = "Отклонить", IsCancel = true, MinHeight = 40.)
-        let accept = Button(Content = "Показать экран", MinHeight = 40.)
+        let accept = Button(Content = (if share.Control then "Разрешить управление" else "Показать экран"), MinHeight = 40.)
         accept.Classes.Add "accent"
         actions.Children.Add reject
         actions.Children.Add accept
@@ -48,7 +49,7 @@ module RemoteDesktopHost =
             if not share.Ended.IsCompleted && window.IsVisible then
                 let strip = Grid(ColumnDefinitions = ColumnDefinitions("*,Auto"), ColumnSpacing = 12., Margin = Thickness(14.,10.))
                 let labels = StackPanel(Spacing = 3., VerticalAlignment = VerticalAlignment.Center)
-                labels.Children.Add(TextBlock(Text = "●  Идёт показ экрана", FontSize = 15., FontWeight = FontWeight.Bold,
+                labels.Children.Add(TextBlock(Text = (if share.Control then "●  Удалённое управление" else "●  Идёт показ экрана"), FontSize = 15., FontWeight = FontWeight.Bold,
                                               Foreground = Brushes.White))
                 labels.Children.Add(TextBlock(Text = $"{code}  ·  {share.Name}", FontSize = 12., Foreground = Brushes.White,
                                               TextTrimming = TextTrimming.CharacterEllipsis))
@@ -65,7 +66,8 @@ module RemoteDesktopHost =
                 | screen ->
                     let area = screen.WorkingArea
                     window.Position <- PixelPoint(area.Right - int (410. * screen.Scaling), area.Y + 16)
-                if not (share.Approve()) then close ())
+                let approved = if share.Control then share.ApproveControl(new DesktopInputSink()) else share.Approve()
+                if not approved then close ())
         if not share.Ended.IsCompleted then
             window.Show()
             reject.Focus() |> ignore
@@ -83,4 +85,6 @@ module RemoteDesktopHost =
                         show share
                     | _ -> share.Stop()
                 with _ -> share.Stop())
-        service.EnableSharing(prompt, PrimaryScreen.Capture)
+        service.SetEncoder(Func<IDesktopEncoder>(WindowsVideo.Encoder))
+        service.SetDecoder(Func<int,int,IDesktopDecoder>(fun w h -> WindowsVideo.Decoder(w,h)))
+        service.EnableControl(prompt, PrimaryScreen.Capture)

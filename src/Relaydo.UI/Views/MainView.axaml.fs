@@ -173,6 +173,8 @@ type MainView() as this =
                 back.IsVisible <- index <> 0
                 title.Text <- if index = 0 then "Relaydo" else string ((nonNull pages.Items[index] :?> TabItem).Header)
         pages.SelectionChanged.Add(fun e -> if obj.ReferenceEquals(e.Source, pages) then updateHeader ())
+        (nonNull pages.Items[1] :?> TabItem).PropertyChanged.Add(fun e ->
+            if e.Property = Primitives.HeaderedContentControl.HeaderProperty && pages.SelectedIndex = 1 then updateHeader ())
         page.DataContextChanged.Add(fun _ ->
             match page.DataContext with
             | :? DeviceViewModel as selected ->
@@ -189,13 +191,34 @@ type MainView() as this =
         | items -> items |> Seq.choose (fun i -> i.TryGetLocalPath() |> Option.ofObj) |> List.ofSeq
 
     do
+        let button name = this.FindControl<Button>(name) |> nonNull
+        let editor = this.FindControl<StackPanel>("NameEditor") |> nonNull
+        let name = this.FindControl<TextBox>("NewDeviceName") |> nonNull
+        let rename = button "RenameDevice"
+        let toggle visible =
+            editor.IsVisible <- visible
+            rename.Content <- if visible then "Отмена" else "Изменить имя"
+        let save value =
+            viewModel () |> Option.iter (fun vm -> if vm.RenameDevice value then toggle false)
+        rename.Click.Add(fun _ ->
+            toggle (not editor.IsVisible)
+            if editor.IsVisible then
+                viewModel () |> Option.iter (fun vm -> name.Text <- vm.DeviceName)
+                name.Focus() |> ignore
+                name.SelectAll())
+        (button "SaveDeviceName").Click.Add(fun _ -> save (name.Text |> Option.ofObj |> Option.defaultValue ""))
+        (button "ResetDeviceName").Click.Add(fun _ -> save "")
+        (button "Star").Click.Add(fun _ ->
+            match TopLevel.GetTopLevel this with
+            | NonNull top -> top.Launcher.LaunchUriAsync(Uri "https://github.com/VladislavKresov/Relaydo") |> ignore
+            | _ -> ())
         clipboardCleanup.Tick.Add(fun _ -> clipboardAdapter |> Option.iter (fun adapter -> adapter.PruneAsync() |> ignore))
 
         this.AddHandler(Button.ClickEvent, EventHandler<Interactivity.RoutedEventArgs>(fun _ args ->
             match args.Source, device () with
             | (:? Button as button), Some peer when button.Classes.Contains "viewScreen" ->
                 peer.RemoteDesktop |> Option.iter (fun service ->
-                    panel.Child <- RemoteDesktopPage.create service peer closeExtension
+                    panel.Child <- RemoteDesktopPage.create service peer (button.Classes.Contains "controlScreen") closeExtension
                     panel.IsVisible <- true
                     shellView.IsVisible <- false)
                 args.Handled <- true

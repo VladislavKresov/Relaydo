@@ -159,6 +159,7 @@ type Node
     let mutable broadcaster: LanServerBroadcaster | null = null
     let mutable listener: LanServerListener | null = null
     let mutable offer: OfferState option = None
+    let mutable technicalName = deviceName ()
     let mutable nextSessionId = 0L
     let mutable started = false
     let mutable disposed = 0
@@ -254,6 +255,7 @@ type Node
     let ownInfo () : PeerInfo =
         { PublicKey = identity.PublicKey
           DeviceName = deviceName ()
+          TechnicalName = technicalName
           Platform = platform
           AppVersion = options.AppVersion
           ListenPort = listenPort
@@ -365,6 +367,7 @@ type Node
             fun r ->
                 { PeerRecord.rememberEndPoints (if s.IsRelayed then [] else observed @ advertised) r with
                     Name = info.DeviceName
+                    TechnicalName = info.TechnicalName
                     Platform = info.Platform
                     LastSeen = Some DateTimeOffset.Now
                     RevokedByPeer = false }
@@ -421,8 +424,16 @@ type Node
             log.LogWarning("{Session}: Info carries another key; closing", s)
             s.Close()
         else
+            let refresh = s.PeerInfo.IsSome
             s.SetPeerInfo info
             match s.Direction with
+            | _ when refresh ->
+                // Refresh the existing session without re-registering or echoing Info.
+                if lock gate (fun () -> match sessions.TryGetValue s.PeerDeviceId with
+                                        | true, active -> obj.ReferenceEquals(active, s)
+                                        | _ -> false) then
+                    rememberPeer s info
+                    changed ()
             | Outbound ->
                 // The server answered our Info. Pairing sessions register once PairingAccepted is stored.
                 if not (pairingWaiters.ContainsKey s.Id) && (peers.TryFind s.PeerDeviceId).IsSome then
@@ -440,6 +451,7 @@ type Node
                             { DeviceId = s.PeerDeviceId
                               PublicKey = s.PeerKey
                               Name = info.DeviceName
+                              TechnicalName = info.TechnicalName
                               Platform = info.Platform
                               ExtensionGrants = Set.empty
                               PairedAt = DateTimeOffset.Now
@@ -1152,6 +1164,7 @@ type Node
     member _.Identity = identity
     member _.DeviceId = identity.DeviceId
     member _.DeviceName = deviceName ()
+    member internal _.TechnicalName with set value = technicalName <- value
     member _.Platform = platform
     member _.Peers = peers
     /// Port the server listens on (after StartAsync).
@@ -1224,6 +1237,17 @@ type Node
             | _ -> None)
 
     member _.Sessions: Session list = lock gate (fun () -> sessions.Values |> List.ofSeq)
+
+    member this.RefreshDeviceName() =
+        lock gate (fun () ->
+            offer <- offer |> Option.map (fun old ->
+                match PairingLink.tryParse old.Link with
+                | Ok link -> { old with Link = PairingLink.toUri { link with DeviceName = deviceName () } }
+                | Error _ -> old))
+        updateAnnouncement ()
+        let info = Info(ownInfo ())
+        for session in this.Sessions do observe (session.Send info) "Refresh Info"
+        changed ()
 
     member _.Discovered: DiscoveredDevice list =
         lock gate (fun () -> discovered.Values |> Seq.sortBy (fun d -> d.Name) |> List.ofSeq)
@@ -1432,6 +1456,7 @@ type Node
                 { DeviceId = s.PeerDeviceId
                   PublicKey = s.PeerKey
                   Name = info.DeviceName
+                  TechnicalName = info.TechnicalName
                   Platform = info.Platform
                   ExtensionGrants = Set.empty
                   PairedAt = DateTimeOffset.Now

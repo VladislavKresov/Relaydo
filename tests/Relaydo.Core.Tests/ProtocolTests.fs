@@ -25,6 +25,7 @@ let ``every message survives encode and decode`` () =
               AppVersion = "0.1.0"
               ListenPort = 47800
               Addresses = [ "192.168.1.5"; "fd00::1" ]
+              TechnicalName = "DESKTOP-01"
               Capabilities = [ "rpc/1" ] }
     let messages =
         [ info

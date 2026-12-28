@@ -66,6 +66,15 @@ type AppRuntime
     member _.DeviceName =
         settings.GetString(SettingKeys.DeviceName, platform.DefaultDeviceName)
 
+    member _.RenameDevice(value: string) =
+        let name = value.Trim()
+        if name.Length > Relaydo.Protocol.Wire.MaxNameLength || name |> Seq.exists (fun c ->
+            Char.IsControl c || Char.GetUnicodeCategory c = Globalization.UnicodeCategory.Format) then
+            invalidArg (nameof value) "Введите имя до 64 знаков без управляющих символов."
+        if name = "" || name = platform.DefaultDeviceName then settings.Remove SettingKeys.DeviceName
+        else settings.SetString(SettingKeys.DeviceName, name)
+        node.RefreshDeviceName()
+
     /// The runtime created by Initialize, or null before that (design-time previewer, tests).
     static member Current = current
 
@@ -131,6 +140,7 @@ type AppRuntime
             let plugins =
                 BuiltInPlugins.start settings factory log identity deviceName platform.PlatformName peers options dataDir receiveDir
             let node = plugins.TryGet<Node>("devices").Value
+            node.TechnicalName <- platform.DefaultDeviceName
             let extensions = ExtensionService(node, actions, factory.CreateLogger "Relaydo.Extensions")
             let runtime = new AppRuntime(platform, factory, settings, identity, peers, node, plugins, extensions, logDir)
             current <- runtime

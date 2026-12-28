@@ -510,7 +510,9 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     member _.DeviceId = deviceId
     member _.Name = peer () |> Option.map (fun p -> p.Name) |> Option.defaultValue deviceId
     member _.ShortId = Format.shortId deviceId
-    member _.Platform = peer () |> Option.map (fun p -> p.Platform) |> Option.defaultValue ""
+    member _.Platform =
+        peer () |> Option.map (fun p -> if p.TechnicalName = p.Name then p.Platform else $"{p.Platform} · {p.TechnicalName}")
+        |> Option.defaultValue ""
 
     member _.StatusText =
         match node.Status deviceId with
@@ -531,9 +533,16 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     member _.RemoteDesktop = runtime.RemoteDesktop
     member _.CanViewScreen = runtime.RemoteDesktop |> Option.exists (fun service -> service.CanView deviceId)
     member _.CanShareScreen = runtime.RemoteDesktop |> Option.exists _.CanShare
+    member _.CanHostControl = runtime.RemoteDesktop |> Option.exists _.CanHostControl
+    member _.CanControl = runtime.RemoteDesktop |> Option.exists (fun service -> service.CanControl deviceId)
+    member _.AllowControl
+        with get () = Permission.has Permission.RemoteControl (permissions ())
+        and set v = setPermission Permission.RemoteControl v
     member _.AllowScreen
         with get () = Permission.has Permission.RemoteView (permissions ())
-        and set v = setPermission Permission.RemoteView v
+        and set v =
+            if not v then setPermission Permission.RemoteControl false
+            setPermission Permission.RemoteView v
     member _.HasFiles = transfers.IsSome
     member _.HasSharedFolders = runtime.SharedFolders.IsSome
     member _.HasRelay = runtime.Plugins.IsActive "relay"
@@ -667,6 +676,7 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
         this.Notify(nameof this.StatusText)
         this.Notify(nameof this.IsOnline)
         this.Notify(nameof this.Name)
+        this.Notify(nameof this.Platform)
         match node.TryGetSession deviceId with
         | Some session when this.IsOnline && not refreshActions.IsRunning &&
                             not (loadedSession |> Option.exists (fun previous -> obj.ReferenceEquals(session, previous))) ->
@@ -677,6 +687,8 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
         this.Notify(nameof this.AllowMessages)
         this.Notify(nameof this.AllowClipboard)
         this.Notify(nameof this.AllowScreen)
+        this.Notify(nameof this.AllowControl)
+        this.Notify(nameof this.CanControl)
         this.Notify(nameof this.CanViewScreen)
         this.Notify(nameof this.AllowReceiveFiles)
         this.Notify(nameof this.AllowBrowse)

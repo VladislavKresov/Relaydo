@@ -33,6 +33,8 @@
   </Target>
 
   <ItemGroup>
+    <Content Include="../../artifacts/video/Relaydo.Video.dll" Link="Relaydo.Video.dll"
+             CopyToOutputDirectory="PreserveNewest" Condition="'$(RelaydoVideo)' == 'true'" />
     <Compile Include="UpdateControls.fs" />
     <Compile Include="WindowsDesktop.fs" />
     <Compile Include="RemoteDesktopHost.fs" />

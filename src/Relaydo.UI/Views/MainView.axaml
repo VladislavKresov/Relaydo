@@ -127,14 +127,28 @@
 
                         <!-- This device -->
                         <Border x:Name="ThisDevice" Classes="card hero">
-                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
-                                <TextBlock Text="{Binding DeviceName}" FontSize="{OnPlatform Android=18, Default=22}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="6">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding DeviceName}" FontSize="{OnPlatform Android=18, Default=22}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                    <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding TechnicalName, StringFormat='Системное имя · {0}'}" />
+                                </StackPanel>
                                 <TextBlock Grid.Column="1" Text="{Binding PlatformName}" Classes="muted" VerticalAlignment="Center" />
                                 <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="6">
                                     <TextBlock Text="Код устройства" Classes="muted" />
                                     <SelectableTextBlock Text="{Binding ShortId}" Foreground="White" FontFamily="monospace" FontWeight="SemiBold" />
                                 </StackPanel>
                                 <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="{Binding NetworkText}" Classes="muted" IsVisible="{OnPlatform Default=False, Android=True, iOS=True}" />
+                                <Grid Grid.Row="3" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,6,0,0">
+                                    <Button x:Name="RenameDevice" Background="#EDF3FF" Foreground="#173365" Content="Изменить имя" />
+                                    <Button Grid.Column="1" x:Name="Star" Background="#EDF3FF" Foreground="#173365" Content="★  Star" ToolTip.Tip="Открыть Relaydo на GitHub" />
+                                </Grid>
+                                <StackPanel Grid.Row="4" Grid.ColumnSpan="2" x:Name="NameEditor" IsVisible="False" Spacing="6">
+                                    <TextBox x:Name="NewDeviceName" MaxLength="64" PlaceholderText="Пустое поле вернёт системное имя" />
+                                    <WrapPanel ItemSpacing="8">
+                                        <Button x:Name="SaveDeviceName" Classes="accent" Content="Сохранить" />
+                                        <Button x:Name="ResetDeviceName" Content="Сбросить" />
+                                    </WrapPanel>
+                                </StackPanel>
                             </Grid>
                         </Border>
 
@@ -178,7 +192,7 @@
                                                 <TextBlock Grid.Column="1" Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                             </Grid>
                                             <TextBlock Grid.Column="1" Text="{Binding StatusText}" Classes="muted" />
-                                            <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="muted">
+                                            <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="muted" TextWrapping="Wrap">
                                                 <Run Text="{Binding Platform}" /><Run Text=" · код " /><Run Text="{Binding ShortId}" FontFamily="monospace" />
                                             </TextBlock>
                                             <TextBlock Grid.Row="2" Text="{Binding Detail}" Classes="muted" />
@@ -346,6 +360,8 @@
                                                 <TextBlock Grid.Column="1" Text="→" FontSize="20" VerticalAlignment="Center" />
                                             </Grid>
                                         </Button>
+                                        <Button Classes="viewScreen controlScreen" IsVisible="{Binding CanControl}" IsEnabled="{Binding IsOnline}"
+                                                HorizontalAlignment="Stretch" Content="Запросить управление ПК" Padding="16,12" />
                                         <Button Content="{OnPlatform Default='Обновить список', Android=Обновить}" Command="{Binding RefreshActionsCommand}" IsEnabled="{Binding IsOnline}" />
                                         <TextBlock Text="{Binding ActionStatus}" Classes="muted" TextWrapping="Wrap"
                                                    IsVisible="{Binding ActionStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -463,6 +479,9 @@
                                         <TextBlock Text="Что этому устройству можно здесь" FontWeight="SemiBold" />
                                         <CheckBox IsVisible="{Binding CanShareScreen}" IsChecked="{Binding AllowScreen, Mode=TwoWay}">
                                             <TextBlock Text="Запрашивать просмотр экрана с моим подтверждением" TextWrapping="Wrap" />
+                                        </CheckBox>
+                                        <CheckBox IsVisible="{Binding CanHostControl}" IsEnabled="{Binding AllowScreen}" IsChecked="{Binding AllowControl, Mode=TwoWay}">
+                                            <TextBlock Text="Запрашивать управление мышью и клавиатурой с моим подтверждением" TextWrapping="Wrap" />
                                         </CheckBox>
                                         <ItemsControl ItemsSource="{Binding ActionGrants}">
                                             <ItemsControl.ItemTemplate>

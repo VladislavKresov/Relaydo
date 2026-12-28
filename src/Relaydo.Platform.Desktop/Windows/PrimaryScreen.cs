@@ -19,17 +19,33 @@ public static class PrimaryScreen
         if (!ok) throw new InvalidOperationException("Основной экран Windows недоступен. Демонстрация остановлена.");
     }
 
-    private static void CheckDesktop() =>
+    internal static void CheckDesktop() =>
         Check(GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), InputDesktop,
             out int active, sizeof(int), out _) && active != 0);
 
-    public static byte[] Capture()
+    internal static (int, int) VideoSize()
+    {
+        int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
+        Check(w > 0 && h > 0);
+        double scale = Math.Min(1, Math.Min(1280.0 / w, 800.0 / h));
+        return ((int)(w * scale) & ~15, (int)(h * scale) & ~15);
+    }
+
+    public static byte[] Capture() => CaptureVideo(0, 0, null);
+
+    internal static byte[] CaptureVideo(int targetWidth, int targetHeight, Func<IntPtr, byte[]>? encode)
     {
         CheckDesktop();
         int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
         Check(w > 0 && h > 0);
         double scale = Math.Min(1, Math.Min(1280.0 / w, 800.0 / h));
         int width = Math.Max(1, (int)(w * scale)), height = Math.Max(1, (int)(h * scale));
+        if (encode != null)
+        {
+            Check(VideoSize() == (targetWidth, targetHeight));
+            width = targetWidth;
+            height = targetHeight;
+        }
         var header = new BitmapInfo
         {
             Size = 40, Width = width, Height = -height, Planes = 1, BitCount = 32
@@ -46,7 +62,7 @@ public static class PrimaryScreen
             Check(bitmap != IntPtr.Zero && pixels != IntPtr.Zero);
             previous = SelectObject(memory, bitmap);
             Check(previous != IntPtr.Zero);
-            SetStretchBltMode(memory, Halftone);
+            SetStretchBltMode(memory, encode != null ? 3 : Halftone);
             SetBrushOrgEx(memory, 0, 0, IntPtr.Zero);
             Check(StretchBlt(memory, 0, 0, width, height, screen, 0, 0, w, h, Copy | CaptureLayered));
             var cursor = new CursorInfo { Size = Marshal.SizeOf<CursorInfo>() };
@@ -57,6 +73,7 @@ public static class PrimaryScreen
             }
             Check(GdiFlush());
             CheckDesktop();
+            if (encode != null) return encode(pixels);
             var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Opaque);
             using var image = SKImage.FromPixels(info, pixels, width * 4);
             for (int quality = 78; quality >= 30; quality -= 24)

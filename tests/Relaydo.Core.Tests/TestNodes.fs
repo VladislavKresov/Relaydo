@@ -42,11 +42,15 @@ type TestNode(dir: string, name: string, ?port: int, ?simulation: NetworkSimulat
         match simulation with
         | Some sim -> options.Simulation <- sim
         | None -> ()
-    let node = new Node(identity, (fun () -> name), "Test", peers, testLoggerFactory, options)
+    let mutable displayName = name
+    let node = new Node(identity, (fun () -> displayName), "Test", peers, testLoggerFactory, options)
 
     do node.EnableRelay()
 
     member _.Node = node
+    member _.Rename(value) =
+        displayName <- value
+        node.RefreshDeviceName()
     member _.Id = identity.DeviceId
     member _.Dir = dir
     member _.EndPoint = IPEndPoint(IPAddress.Loopback, node.ListenPort)

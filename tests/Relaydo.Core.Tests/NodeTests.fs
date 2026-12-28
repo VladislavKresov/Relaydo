@@ -32,6 +32,21 @@ let ``pairing by code stores both sides and opens a session`` () =
     }
 
 [<Fact>]
+let ``rename refreshes a live pairing offer without changing its code or identity`` () =
+    task {
+        use dir = new TestDirectory()
+        use! host = started (new TestNode(dir.Path,"SYS"))
+        let previous = host.Node.OpenPairingOffer()
+        host.Rename "Студия"
+        let current = host.Node.CurrentOffer.Value
+        let parse uri = PairingLink.tryParse uri |> Result.defaultWith failwith
+        let after = parse current.Link
+        Assert.Equal(previous.Code, current.Code)
+        Assert.Equal("Студия",after.DeviceName)
+        Assert.Equal<PairingLink>({ parse previous.Link with DeviceName = "Студия" }, after)
+    }
+
+[<Fact>]
 let ``pairing by QR link pins the key`` () =
     task {
         use dirA = new TestDirectory()
@@ -358,6 +373,7 @@ let ``paired devices use an authorized single relay when there is no direct endp
                   Platform = "Test"
                   ExtensionGrants = Set.empty
                   PairedAt = DateTimeOffset.UtcNow
+                  TechnicalName = "Test"
                   LastSeen = None
                   EndPoints = []
                   Permissions = Permission.defaults

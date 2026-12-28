@@ -4,23 +4,237 @@ open System
 open System.Threading
 open System.Threading.Tasks
 open Relaydo.Protocol
+open System.Diagnostics
+open System.Buffers.Binary
+
+/// Packet kinds are deliberately limited to interactive desktop events.
+type InputKind =
+    | Reset = 0
+    | Move = 1
+    | Down = 2
+    | Up = 3
+    | Wheel = 4
+    | KeyDown = 5
+    | KeyUp = 6
+    | Character = 7
+
+[<Struct>]
+type DesktopInput =
+    { Kind: InputKind
+      X: uint16
+      Y: uint16
+      Value: int }
+
+type IDesktopInput =
+    inherit IDisposable
+    abstract Apply: DesktopInput -> unit
+
+type IDesktopEncoder =
+    inherit IDisposable
+    abstract Width: int
+    abstract Height: int
+    /// One Annex B access unit, or empty while the encoder is warming up.
+    abstract Capture: unit -> byte[]
+
+type IDesktopDecoder =
+    inherit IDisposable
+    /// A tightly packed BGRA frame, or empty while buffering.
+    abstract Decode: byte[] -> byte[]
+
+type DesktopFrame =
+    { Bytes: byte[]
+      Width: int
+      Height: int
+      Reliable: bool }
+    member this.Video = this.Width > 0
+
+module private InputWire =
+    let methodName = "desktop.v2.input"
+    let encode (id: Guid) (items: DesktopInput[]) =
+        let data = Array.zeroCreate<byte> (16 + 7 * items.Length)
+        id.TryWriteBytes(data.AsSpan()) |> ignore
+        for i = 0 to items.Length - 1 do
+            let offset = 16 + 7 * i
+            let item = items[i]
+            data[offset] <- byte item.Kind
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(offset + 1), item.X)
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(offset + 3), item.Y)
+            BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(offset + 5), uint16 item.Value)
+        data
+
+    let decode (data: byte[]) =
+        if data.Length < 23 || data.Length > 16 + 7 * 64 || (data.Length - 16) % 7 <> 0 then
+            invalidOp "Неверный пакет ввода"
+        Array.init ((data.Length - 16) / 7) (fun i ->
+            let offset = 16 + i * 7
+            let kind = enum<InputKind> (int data[offset])
+            let value = int (BinaryPrimitives.ReadUInt16LittleEndian(ReadOnlySpan<byte>(data, offset + 5, 2)))
+            let valid =
+                match kind with
+                | InputKind.Reset | InputKind.Move -> value = 0
+                | InputKind.Down | InputKind.Up -> value >= 1 && value <= 3
+                | InputKind.Wheel -> abs (int (int16 value)) <= 1200
+                | InputKind.KeyDown | InputKind.KeyUp -> value > 0 && value <= 254
+                | InputKind.Character -> not (Char.IsControl(char value))
+                | _ -> false
+            if not valid then invalidOp "Недопустимый ввод"
+            { Kind = kind; Value = value
+              X = BinaryPrimitives.ReadUInt16LittleEndian(ReadOnlySpan<byte>(data, offset + 1, 2))
+              Y = BinaryPrimitives.ReadUInt16LittleEndian(ReadOnlySpan<byte>(data, offset + 3, 2)) })
+
+/// One outstanding RPC preserves event order, even though RPC handlers run concurrently.
+type DesktopController internal (session: Session, id: Guid, lifetime: CancellationTokenSource) =
+    let gate = obj()
+    let queue = ResizeArray<DesktopInput>()
+    let mutable sending = false
+    let token = lifetime.Token
+
+    let pump () =
+        task {
+            try
+                let mutable more = true
+                while more && not token.IsCancellationRequested do
+                    let batch =
+                        lock gate (fun () ->
+                            let count = min 64 queue.Count
+                            let items = queue.GetRange(0, count).ToArray()
+                            queue.RemoveRange(0, count)
+                            sending <- count > 0
+                            items)
+                    more <- batch.Length > 0
+                    if more then
+                        let! _ = session.CallAsync(InputWire.methodName, InputWire.encode id batch, TimeSpan.FromSeconds 3., token)
+                        ()
+            with _ ->
+                if not token.IsCancellationRequested then lifetime.Cancel()
+        }
+
+    member _.Send(item: DesktopInput) =
+        if not token.IsCancellationRequested then
+            lock gate (fun () ->
+                if item.Kind = InputKind.Reset then queue.Clear()
+                if item.Kind = InputKind.Move && queue.Count > 0 && queue[queue.Count-1].Kind = InputKind.Move then
+                    queue[queue.Count-1] <- item
+                elif queue.Count >= 512 then lifetime.Cancel()
+                else queue.Add item
+                if not sending then
+                    sending <- true
+                    Task.Run(Func<Task>(fun () -> pump())) |> ignore)
+
+/// Three requests may cross the network concurrently. Process them in sequence so that
+/// dependent H.264 frames reach the decoder in the same order as they were captured.
+type internal FrameWindow() =
+    let mutable sequence = 0
+    let mutable turn = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+    let mutable busy = false
+    let waiting = Collections.Generic.HashSet<int>()
+    let mutable due = 0L
+    let mutable encoder: IDesktopEncoder option = None
+    let mutable fallback = false
+
+    member this.Enter(index, ended: Task) =
+        task {
+            lock this (fun () ->
+                if ended.IsCompleted || index < sequence || index > sequence + 2 || not (waiting.Add index) then
+                    invalidOp "Неверный номер кадра")
+            let mutable acquired = false
+            while not acquired do
+                let ready =
+                    lock this (fun () ->
+                        if ended.IsCompleted || index < sequence || index > sequence + 2 || (index = sequence && busy) then
+                            invalidOp "Неверный номер кадра"
+                        if index = sequence then
+                            acquired <- true
+                            busy <- true
+                        turn.Task)
+                if not acquired then
+                    let! _ = Task.WhenAny(ready, ended)
+                    ()
+        }
+
+    member this.Advance() =
+        lock this (fun () ->
+            busy <- false
+            waiting.Remove sequence |> ignore
+            sequence <- sequence + 1
+            turn.TrySetResult() |> ignore
+            turn <- TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
+
+    member _.Pace() =
+        task {
+            let now = Stopwatch.GetTimestamp()
+            let left = due - now
+            if left > 0L then do! Task.Delay(TimeSpan.FromSeconds(float left / float Stopwatch.Frequency))
+            due <- max due now + Stopwatch.Frequency / 60L
+        }
+
+    member _.Close() =
+        encoder |> Option.iter _.Dispose()
+        encoder <- None
+        fallback <- true
+
+    member this.Capture(video, factory: Func<IDesktopEncoder> option, jpeg: unit -> byte[]) =
+        let plain () = Array.append [|0uy|] (jpeg ())
+        if fallback || not video || factory.IsNone then
+            this.Close()
+            plain ()
+        else
+            try
+                if encoder.IsNone then encoder <- Some(factory.Value.Invoke())
+                let codec = encoder.Value
+                let data = codec.Capture()
+                let result = Array.zeroCreate<byte> (5 + data.Length)
+                result[0] <- 1uy
+                BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(1), uint16 codec.Width)
+                BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(3), uint16 codec.Height)
+                data.CopyTo(result, 5)
+                result
+            with _ ->
+                this.Close()
+                plain ()
+
 
 /// A one-time invitation on the host. The UI keeps its indicator open until Ended.
 [<Sealed>]
-type ScreenShare internal (context: RpcContext, id: Guid) =
+type ScreenShare internal (context: RpcContext, id: Guid, control: bool) =
     let decision = TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
     let ended = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
     let mutable lastRequest = Environment.TickCount64
+    let inputLock = obj()
+    let mutable input: IDesktopInput option = None
+    member val internal Window = FrameWindow()
+    member _.Control = control
     member _.DeviceId = context.Peer.DeviceId
     member _.Name = context.Peer.Name
     member _.Relayed = context.Session.IsRelayed
     member _.Ended = ended.Task
     member _.Approve() =
-        Volatile.Write(&lastRequest, Environment.TickCount64)
-        decision.TrySetResult true
+        if control then false
+        else
+            Volatile.Write(&lastRequest, Environment.TickCount64)
+            decision.TrySetResult true
+    member _.ApproveControl(adapter: IDesktopInput) =
+        lock inputLock (fun () ->
+            if not control || ended.Task.IsCompleted || decision.Task.IsCompleted then
+                adapter.Dispose()
+                false
+            else
+                input <- Some adapter
+                Volatile.Write(&lastRequest, Environment.TickCount64)
+                decision.TrySetResult true)
+    member internal _.Apply(items, validate: unit -> unit) =
+        lock inputLock (fun () ->
+            validate ()
+            match input with
+            | Some adapter when not ended.Task.IsCompleted ->
+                for item in items do adapter.Apply item
+            | _ -> invalidOp "Управление не подтверждено")
     member _.Stop() =
         ended.TrySetResult() |> ignore
         decision.TrySetResult false |> ignore
+        lock inputLock (fun () ->
+            input |> Option.iter _.Dispose()
+            input <- None)
     member internal _.Session = context.Session
     member internal _.Pairing = context.Peer.PairedAt
     member internal _.Id = id
@@ -28,7 +242,7 @@ type ScreenShare internal (context: RpcContext, id: Guid) =
     member internal _.Touch() = Volatile.Write(&lastRequest, Environment.TickCount64)
     member internal _.IdleMs = Environment.TickCount64 - Volatile.Read(&lastRequest)
 
-/// View only. One host invitation and one outstanding frame per viewer. A frame belongs
+/// One host invitation at a time. Each frame and input batch belongs
 /// to an exact live session, invitation and random request, including after reconnects.
 [<Sealed>]
 type RemoteDesktopService(node: Node) =
@@ -36,6 +250,11 @@ type RemoteDesktopService(node: Node) =
     let nextMethod = "desktop.v1.next"
     let stopMethod = "desktop.v1.stop"
     let capability = "desktop-view/1"
+    let streamMethod = "desktop.v2.frame"
+    let controlMethod = "desktop.v2.control"
+    let mutable controls = false
+    let mutable encoder: Func<IDesktopEncoder> option = None
+    let mutable decoder: Func<int,int,IDesktopDecoder> option = None
     let maxFrame = 512 * 1024
     let gate = obj()
     let mutable current: ScreenShare option = None
@@ -52,13 +271,14 @@ type RemoteDesktopService(node: Node) =
         | Some session, Some peer ->
             obj.ReferenceEquals(session, share.Session) && not session.IsClosed &&
             not peer.RevokedByPeer && peer.PairedAt = share.Pairing &&
-            Permission.has Permission.RemoteView peer.Permissions
+            Permission.has Permission.RemoteView peer.Permissions &&
+            (not share.Control || Permission.has Permission.RemoteControl peer.Permissions)
         | _ -> false
 
     let check (share: ScreenShare) =
         if share.Ended.IsCompleted || not (allowed share) then
             share.Stop()
-            invalidOp "Демонстрация завершена на ПК"
+            invalidOp "Демонстрация завершена на устройстве"
 
     let monitor (share: ScreenShare) =
         task {
@@ -71,24 +291,29 @@ type RemoteDesktopService(node: Node) =
                         ()
             finally
                 share.Stop()
+                task {
+                    do! captureSlot.WaitAsync()
+                    try share.Window.Close()
+                    finally captureSlot.Release() |> ignore
+                } |> ignore
                 lock gate (fun () ->
                     if current |> Option.exists (fun s -> obj.ReferenceEquals(s, share)) then current <- None)
         }
 
-    let start (prompt: ScreenShare -> unit) (ctx: RpcContext) (payload: byte[]) =
+    let start control (prompt: ScreenShare -> unit) (ctx: RpcContext) (payload: byte[]) =
         task {
             if payload.Length <> 16 then invalidOp "Неверный запрос просмотра"
-            let share = ScreenShare(ctx, Guid payload)
+            let share = ScreenShare(ctx, Guid payload, control)
             check share
             lock gate (fun () ->
                 if stopped || current |> Option.exists (fun old -> not old.Ended.IsCompleted) then
-                    invalidOp "На ПК уже открыт сеанс просмотра"
+                    invalidOp "На устройстве уже открыт сеанс просмотра"
                 current <- Some share)
             try
                 monitor share |> ignore
                 prompt share
                 let! approved = share.Decision
-                if not approved then invalidOp "Просмотр не подтверждён на ПК"
+                if not approved then invalidOp "Просмотр не подтверждён на устройстве"
                 share.Touch()
                 check share
                 return Array.empty<byte>
@@ -106,13 +331,59 @@ type RemoteDesktopService(node: Node) =
         if payload.Length = 16 then find ctx (Guid payload) |> Option.iter _.Stop()
         Task.FromResult Array.empty<byte>
 
+    let active (ctx: RpcContext) (payload: byte[]) =
+        let share =
+            find ctx (Guid(payload.AsSpan(0, 16)))
+            |> Option.filter (fun s -> s.Decision.IsCompletedSuccessfully && s.Decision.Result)
+            |> Option.defaultWith (fun () -> invalidOp "Сеанс не подтверждён")
+        check share
+        share
+
+    let input ctx payload =
+        let events = InputWire.decode payload
+        let share = active ctx payload
+        if not share.Control then invalidOp "Сеанс только для просмотра"
+        try
+            share.Apply(events, fun () -> check share)
+            Task.FromResult Array.empty<byte>
+        with ex ->
+            share.Stop()
+            raise ex
+
+    let stream capture ctx (payload: byte[]) =
+        task {
+            if payload.Length <> 21 || payload[20] > 1uy then invalidOp "Неверный запрос кадра"
+            let share = active ctx payload
+            let window = share.Window
+            let index = BinaryPrimitives.ReadInt32LittleEndian(ReadOnlySpan<byte>(payload, 16, 4))
+            do! window.Enter(index, share.Ended)
+            try
+                try
+                    do! window.Pace()
+                    do! captureSlot.WaitAsync(ctx.CancellationToken)
+                    try
+                        check share
+                        share.Touch()
+                        let data = window.Capture(payload[20] = 1uy, encoder, capture)
+                        if data.Length < 2 || data.Length > maxFrame + 5 then invalidOp "Неверный размер кадра"
+                        check share
+                        return data
+                    finally
+                        captureSlot.Release() |> ignore
+                with ex ->
+                    share.Stop()
+                    return raise ex
+            finally
+                window.Advance()
+        }
+
     let next (capture: unit -> byte[]) (ctx: RpcContext) (payload: byte[]) =
         task {
             if payload.Length <> 33 || payload[32] > 1uy then invalidOp "Неверный запрос кадра"
             let share =
                 find ctx (Guid(payload.AsSpan(0, 16)))
                 |> Option.filter (fun s -> s.Decision.IsCompletedSuccessfully && s.Decision.Result)
-                |> Option.defaultWith (fun () -> invalidOp "Демонстрация завершена на ПК")
+                |> Option.defaultWith (fun () -> invalidOp "Демонстрация завершена на устройстве")
             check share
             if not (captureSlot.Wait 0) then invalidOp "Предыдущий кадр ещё не готов"
             try
@@ -179,6 +450,12 @@ type RemoteDesktopService(node: Node) =
     do node.RegisterChannel(Channels.Frames, onFrame)
 
     member _.CanShare = hosting
+    member _.CanHostControl = controls
+    member _.CanControl(deviceId) =
+        node.TryGetSession deviceId |> Option.bind _.PeerInfo
+        |> Option.exists (fun info -> List.contains "desktop-control/2" info.Capabilities)
+    member _.SetDecoder(factory: Func<int,int,IDesktopDecoder>) = decoder <- Some factory
+    member _.SetEncoder(factory: Func<IDesktopEncoder>) = encoder <- Some factory
     member _.CanView(deviceId) =
         node.TryGetSession deviceId |> Option.bind _.PeerInfo
         |> Option.exists (fun info -> List.contains capability info.Capabilities)
@@ -186,18 +463,28 @@ type RemoteDesktopService(node: Node) =
     /// Installed only by a platform head with a capture adapter and a visible consent UI.
     member _.EnableSharing(prompt, capture) =
         if hosting then invalidOp "Обработчик просмотра уже установлен"
-        node.RegisterRpc(startMethod, Permission.RemoteView, start prompt)
+        node.RegisterRpc(startMethod, Permission.RemoteView, start false prompt)
+        node.RegisterRpc(streamMethod, Permission.RemoteView, stream capture)
+        node.AddCapability "desktop-stream/2"
         node.RegisterRpc(nextMethod, Permission.RemoteView, next capture)
         node.RegisterRpc(stopMethod, Permission.RemoteView, stop)
         node.AddCapability capability
         hosting <- true
+
+    member this.EnableControl(prompt, capture) =
+        this.EnableSharing(prompt, capture)
+        let required = Permission.RemoteControl ||| Permission.RemoteView
+        node.RegisterRpc(controlMethod, required, start true prompt)
+        node.RegisterRpc(InputWire.methodName, required, input)
+        node.AddCapability "desktop-control/2"
+        controls <- true
 
     member _.EndSharing() = lock gate (fun () -> current |> Option.iter _.Stop())
 
     member _.EndViewing() =
         lock gate (fun () -> viewer |> Option.iter (fun c -> c.Cancel()))
 
-    member this.WatchAsync(deviceId, display: byte[] -> bool -> Task, cancellation: CancellationToken) =
+    member private this.Watch(deviceId, modern, control, ready: DesktopController -> unit, display: DesktopFrame -> Task, cancellation: CancellationToken) =
         task {
             use linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, shutdown.Token)
             let ct = linked.Token
@@ -206,6 +493,7 @@ type RemoteDesktopService(node: Node) =
                 node.TryGetSession deviceId
                 |> Option.defaultWith (fun () -> invalidOp "Устройство не в сети")
             if not (this.CanView deviceId) then invalidOp "На ПК недоступен Remote Desktop"
+            if control && not (this.CanControl deviceId) then invalidOp "Доступен только просмотр"
             if not (viewerSlot.Wait 0) then invalidOp "Просмотр уже открыт"
             lock gate (fun () -> viewer <- Some linked)
             let id = Guid.NewGuid()
@@ -218,22 +506,86 @@ type RemoteDesktopService(node: Node) =
                 }
             try
                 try
-                    let! _ = session.CallAsync(startMethod, id.ToByteArray(), TimeSpan.FromSeconds 35., ct)
+                    let methodName = if control then controlMethod else startMethod
+                    let! _ = session.CallAsync(methodName, id.ToByteArray(), TimeSpan.FromSeconds 35., ct)
+                    if control then ready (DesktopController(session, id, linked))
+                    let streaming =
+                        modern && (session.PeerInfo |> Option.exists (fun info -> List.contains "desktop-stream/2" info.Capabilities))
+                    if streaming then
+                        let mutable codec: IDesktopDecoder option = None
+                        let mutable video = decoder.IsSome
+                        let mutable dims = 0,0
+                        let mutable index = 0
+                        let mutable empty = 0
+                        let requests = Collections.Generic.Queue<Task<byte[]>>()
+                        let request () =
+                            let data = Array.zeroCreate<byte> 21
+                            id.TryWriteBytes(data.AsSpan()) |> ignore
+                            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(16), index)
+                            if video then data[20] <- 1uy
+                            index <- index + 1
+                            requests.Enqueue(session.CallAsync(streamMethod, data, TimeSpan.FromSeconds 6., ct))
+                        try
+                            for _ = 1 to 3 do request ()
+                            while not ct.IsCancellationRequested do
+                                let! packet = requests.Dequeue()
+                                ct.ThrowIfCancellationRequested()
+                                if packet.Length < 2 || packet.Length > maxFrame + 5 then invalidOp "Повреждённый кадр"
+                                match packet[0] with
+                                | 0uy ->
+                                    video <- false
+                                    do! display { Bytes = packet[1..]; Width = 0; Height = 0; Reliable = true }
+                                | 1uy when packet.Length >= 5 ->
+                                    if video then
+                                        let width = int (BinaryPrimitives.ReadUInt16LittleEndian(ReadOnlySpan<byte>(packet, 1, 2)))
+                                        let height = int (BinaryPrimitives.ReadUInt16LittleEndian(ReadOnlySpan<byte>(packet, 3, 2)))
+                                        if width < 16 || height < 16 || width > 1280 || height > 1280 ||
+                                           width*height > 1280*800 || width%2 <> 0 || height%2 <> 0 then
+                                            invalidOp "Недопустимый размер видео"
+                                        let! pixels = Task.Run(fun () ->
+                                            try
+                                                if codec.IsNone then
+                                                    codec <- Some(decoder.Value.Invoke(width,height))
+                                                    dims <- width,height
+                                                if dims <> (width,height) then invalidOp "Смена размера"
+                                                if packet.Length = 5 then [||] else codec.Value.Decode packet[5..]
+                                            with _ ->
+                                                video <- false
+                                                [||])
+                                        if pixels.Length = width*height*4 then
+                                            empty <- 0
+                                            do! display { Bytes = pixels; Width = width; Height = height; Reliable = true }
+                                        else
+                                            empty <- empty + 1
+                                            if empty > 15 then video <- false
+                                | _ -> invalidOp "Неизвестный видеокодек"
+                                if not ct.IsCancellationRequested then request ()
+                        finally
+                            codec |> Option.iter _.Dispose()
+                            for call in requests do
+                                call.ContinueWith((fun (t: Task<byte[]>) -> t.Exception |> ignore), TaskContinuationOptions.OnlyOnFaulted) |> ignore
                     let mutable reliable = false
-                    while not ct.IsCancellationRequested do
+                    while not streaming && not ct.IsCancellationRequested do
                         let! frame = readFrame session id reliable ct
                         match frame with
                         | None -> reliable <- true
                         | Some bytes ->
                             ct.ThrowIfCancellationRequested()
-                            do! display bytes reliable
+                            do! display { Bytes = bytes; Width = 0; Height = 0; Reliable = reliable }
                 with :? RpcException as ex when ex.Status = RpcStatus.Forbidden ->
-                    invalidOp "На ПК откройте карточку этого устройства и разрешите запросы просмотра экрана."
+                    invalidOp (if control then "На ПК разрешите этому устройству просмотр и управление." else "Откройте карточку этого устройства на хосте и разрешите запросы просмотра.")
             finally
+                linked.Cancel()
                 lock gate (fun () -> viewer <- None)
                 if not session.IsClosed then close () |> ignore
                 viewerSlot.Release() |> ignore
         }
+
+    member this.WatchAsync(deviceId, display: byte[] -> bool -> Task, cancellation) =
+        this.Watch(deviceId, false, false, ignore, (fun f -> display f.Bytes f.Reliable), cancellation)
+
+    member this.ConnectAsync(deviceId, control, ready, display, cancellation) =
+        this.Watch(deviceId, true, control, ready, display, cancellation)
 
     member this.StopAsync() =
         lock gate (fun () -> stopped <- true)

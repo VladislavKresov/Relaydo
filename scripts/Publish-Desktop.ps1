@@ -19,6 +19,10 @@ if (-not $OutputDirectory) {
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory)
 
 $publishArguments = @('publish', $project, '-c', 'Release', '-r', $RuntimeIdentifier, '-o', $destination)
+if ($RuntimeIdentifier -eq 'win-x64' -and $IsWindows) {
+    & (Join-Path $PSScriptRoot 'Build-Video.ps1')
+    $publishArguments += '-p:RelaydoVideo=true'
+}
 if ($Version) {
     $publishArguments += "-p:Version=$Version"
 }
