@@ -39,7 +39,7 @@ module Channels =
     [<Literal>]
     let Bulk = 1uy
 
-    /// Unreliable-fragmented UDP: remote desktop frames (later).
+    /// Unreliable-fragmented UDP: remote desktop frames.
     [<Literal>]
     let Frames = 2uy
 

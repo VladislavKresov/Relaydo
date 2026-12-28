@@ -12,5 +12,6 @@
 
   <ItemGroup>
     <PackageReference Include="System.Security.Cryptography.ProtectedData" />
+    <PackageReference Include="SkiaSharp" />
   </ItemGroup>
 </Project>

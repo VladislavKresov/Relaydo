@@ -193,6 +193,12 @@ type MainView() as this =
 
         this.AddHandler(Button.ClickEvent, EventHandler<Interactivity.RoutedEventArgs>(fun _ args ->
             match args.Source, device () with
+            | (:? Button as button), Some peer when button.Classes.Contains "viewScreen" ->
+                peer.RemoteDesktop |> Option.iter (fun service ->
+                    panel.Child <- RemoteDesktopPage.create service peer closeExtension
+                    panel.IsVisible <- true
+                    shellView.IsVisible <- false)
+                args.Handled <- true
             | (:? Button as button), peer when button.Classes.Contains "openApp" || button.Classes.Contains "openPrivate" ->
                 match button.DataContext with
                 | :? RemoteActionViewModel as action when action.HasLayout ->

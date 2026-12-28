@@ -37,6 +37,7 @@ type AppRuntime
     member _.Plugins = plugins
     member _.Chat = plugins.TryGet<ChatService>("chat")
     member _.Clipboard = plugins.TryGet<ClipboardService>("clipboard")
+    member _.RemoteDesktop = plugins.TryGet<RemoteDesktopService>("remote-desktop")
     member _.SharedFolders = plugins.TryGet<SharedFolderStore>("shared-folders")
     member _.Transfers = plugins.TryGet<TransferService>("files")
 

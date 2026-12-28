@@ -49,6 +49,7 @@ public class MainActivity : AvaloniaMainActivity
     protected override void OnStop()
     {
         focused = false;
+        AppRuntime.Current?.RemoteDesktop?.Value.EndViewing();
         if (discovery?.IsHeld == true) discovery.Release();
         discovery?.Dispose();
         discovery = null;

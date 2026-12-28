@@ -59,6 +59,8 @@ module Program =
                 rejected.Add "extensions (>64)"
                 Array.empty
         let runtime = AppRuntime.Initialize(platform, actions)
+        if OperatingSystem.IsWindows() then
+            runtime.RemoteDesktop |> Option.iter RemoteDesktopHost.attach
         let extensionLog = runtime.CreateLogger "Relaydo.Extensions"
         for file in rejected do
             Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(extensionLog, "Rejected extension manifest {File}", file)
@@ -78,6 +80,11 @@ module Program =
             App.ConfigureDesktopWindow <- Action<_>(fun window ->
                 PackageControls.attach window packages
                 let close = WindowsDesktop.attach window runtime.Settings startupExecutable startHidden activation
+                runtime.RemoteDesktop |> Option.iter (fun service ->
+                    window.Closed.Add(fun _ -> service.EndSharing(); service.EndViewing())
+                    window.PropertyChanged.Add(fun change ->
+                        if change.Property = Avalonia.Controls.Window.IsVisibleProperty && not window.IsVisible then
+                            service.EndViewing()))
 #if WINDOWS_PORTABLE
                 match processPath, Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>() with
                 | Some path, NonNull metadata ->

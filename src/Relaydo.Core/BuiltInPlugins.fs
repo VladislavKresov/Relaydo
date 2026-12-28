@@ -25,6 +25,9 @@ module internal BuiltInPlugins =
               plugin "chat" "Чат" "Сообщения, история и доставка после переподключения." false [ "devices" ] (fun get ->
                   running (ChatService(getNode get, Path.Combine(dataDir, "chat"), factory)) noStop)
               if OperatingSystem.IsWindows() || OperatingSystem.IsAndroid() then
+                  plugin "remote-desktop" "Remote Desktop" "Просмотр основного экрана Windows с подтверждением каждого сеанса на ПК." false [ "devices" ] (fun get ->
+                      let desktop = RemoteDesktopService(getNode get)
+                      running desktop desktop.StopAsync)
                   plugin "clipboard" "Буфер обмена" "Чтение буфера разрешённого устройства и копирование по кнопке." false [ "devices" ] (fun get ->
                       running (ClipboardService(getNode get)) noStop)
               plugin "files" "Передача файлов" "Отправка файлов и папок, очередь и докачка." false [ "devices" ] (fun get ->

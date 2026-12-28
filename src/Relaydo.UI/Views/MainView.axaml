@@ -335,6 +335,17 @@
                                 <Border x:Name="ActionCard" Classes="card">
                                     <StackPanel Spacing="8">
                                         <TextBlock Text="Приложения и команды" FontWeight="SemiBold" />
+                                        <Button Classes="viewScreen accent" IsVisible="{Binding CanViewScreen}"
+                                                IsEnabled="{Binding IsOnline}" HorizontalAlignment="Stretch"
+                                                HorizontalContentAlignment="Stretch" Padding="16,12">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <StackPanel Spacing="3">
+                                                    <TextBlock FontWeight="SemiBold" Text="Remote Desktop" />
+                                                    <TextBlock Text="Запросить просмотр экрана" FontSize="13" TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <TextBlock Grid.Column="1" Text="→" FontSize="20" VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Button>
                                         <Button Content="{OnPlatform Default='Обновить список', Android=Обновить}" Command="{Binding RefreshActionsCommand}" IsEnabled="{Binding IsOnline}" />
                                         <TextBlock Text="{Binding ActionStatus}" Classes="muted" TextWrapping="Wrap"
                                                    IsVisible="{Binding ActionStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -450,6 +461,9 @@
                                 <Border Classes="card">
                                     <StackPanel Spacing="6">
                                         <TextBlock Text="Что этому устройству можно здесь" FontWeight="SemiBold" />
+                                        <CheckBox IsVisible="{Binding CanShareScreen}" IsChecked="{Binding AllowScreen, Mode=TwoWay}">
+                                            <TextBlock Text="Запрашивать просмотр экрана с моим подтверждением" TextWrapping="Wrap" />
+                                        </CheckBox>
                                         <ItemsControl ItemsSource="{Binding ActionGrants}">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="vm:ActionGrantViewModel">

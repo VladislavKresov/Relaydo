@@ -18,6 +18,7 @@ dotnet run --project src/Relaydo.Desktop
 ```
 
 - [Relaydo API v1, SDK и пример расширения](docs/EXTENSIONS.md)
+- [Remote Desktop — просмотр экрана Windows с другого ПК или Android](docs/REMOTE-DESKTOP.md)
 - [Структура проекта, локальная сборка и сетевые проверки](docs/BUILD.md)
 - [Подготовка выпуска и добавление платформ](docs/RELEASING.md)
 - [Описание сетевого протокола](docs/PROTOCOL.md)

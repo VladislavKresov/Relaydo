@@ -498,7 +498,7 @@ type Node
                     if s.PeerInfo.IsSome then handleRequest s req
                 | Response resp -> s.CompleteCall resp
         else
-            // Other channels carry feature data (files, later screen and input); only ready, registered sessions.
+            // Other channels carry feature data (files and screen frames); only ready, registered sessions.
             match channelHandlers.TryGetValue channel with
             | true, handler when s.PeerInfo.IsSome && not s.IsClosed && isCurrent s ->
                 try handler s data

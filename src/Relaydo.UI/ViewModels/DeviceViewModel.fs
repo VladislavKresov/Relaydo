@@ -275,12 +275,15 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
                 remoteActions.Clear()
                 this.ActionStatus <- "Загрузка…"
                 try
-                    let! actions = runtime.Extensions.ListAsync deviceId
+                    let! actions =
+                        match loadedSession |> Option.bind _.PeerInfo with
+                        | Some info when not (List.contains "extensions/1" info.Capabilities) -> Task.FromResult []
+                        | _ -> runtime.Extensions.ListAsync deviceId
                     for action in actions do
                         match previous |> List.tryFind (fun vm -> vm.HasLayout && vm.Descriptor = action) with
                         | Some vm -> remoteActions.Add vm
                         | None -> remoteActions.Add(RemoteActionViewModel(runtime.Automations, deviceId, action, actions))
-                    this.ActionStatus <- if actions.IsEmpty then "Нет разрешённых действий" else ""
+                    this.ActionStatus <- if actions.IsEmpty && not this.CanViewScreen then "Нет разрешённых действий" else ""
                 with ex -> this.ActionStatus <- ex.Message
             } :> Task)
 
@@ -525,6 +528,12 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
         with get () = actionStatus
         and set value = this.SetProperty(&actionStatus, value) |> ignore
     member _.HasClipboard = clipboard.IsSome
+    member _.RemoteDesktop = runtime.RemoteDesktop
+    member _.CanViewScreen = runtime.RemoteDesktop |> Option.exists (fun service -> service.CanView deviceId)
+    member _.CanShareScreen = runtime.RemoteDesktop |> Option.exists _.CanShare
+    member _.AllowScreen
+        with get () = Permission.has Permission.RemoteView (permissions ())
+        and set v = setPermission Permission.RemoteView v
     member _.HasFiles = transfers.IsSome
     member _.HasSharedFolders = runtime.SharedFolders.IsSome
     member _.HasRelay = runtime.Plugins.IsActive "relay"
@@ -667,6 +676,8 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
         for remote in remoteActions do remote.Refresh()
         this.Notify(nameof this.AllowMessages)
         this.Notify(nameof this.AllowClipboard)
+        this.Notify(nameof this.AllowScreen)
+        this.Notify(nameof this.CanViewScreen)
         this.Notify(nameof this.AllowReceiveFiles)
         this.Notify(nameof this.AllowBrowse)
         this.Notify(nameof this.AllowWrite)
