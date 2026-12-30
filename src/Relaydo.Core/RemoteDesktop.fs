@@ -219,13 +219,20 @@ type ScreenShare internal (context: RpcContext, id: Guid, control: bool, fullHD:
                 input <- Some adapter
                 Volatile.Write(&lastRequest, Environment.TickCount64)
                 decision.TrySetResult true)
-    member internal _.Apply(items, validate: unit -> unit) =
+    member internal _.Apply(items, canApply: unit -> bool) =
         lock inputLock (fun () ->
-            validate ()
+            if canApply () then
+                match input with
+                | Some adapter when not ended.Task.IsCompleted ->
+                    for item in items do adapter.Apply item
+                | _ -> invalidOp "Управление не подтверждено")
+    member internal this.ResetInput() =
+        lock inputLock (fun () ->
             match input with
-            | Some adapter when not ended.Task.IsCompleted ->
-                for item in items do adapter.Apply item
-            | _ -> invalidOp "Управление не подтверждено")
+            | Some adapter ->
+                try adapter.Apply { Kind = InputKind.Reset; X = 0us; Y = 0us; Value = 0 }
+                with _ -> this.Stop()
+            | None -> ())
     member _.Stop() =
         ended.TrySetResult() |> ignore
         decision.TrySetResult false |> ignore
@@ -263,6 +270,7 @@ type RemoteDesktopService(node: Node) =
     let mutable record: Func<IDesktopAudio> option = None
     let mutable play: Func<IDesktopAudio> option = None
     let mutable economy: (Func<IDesktopEncoder> option * Func<byte[]>) option = None
+    let pauseGate = obj()
     let mutable paused = 0
     let subscribers () = lock gate (fun () -> shares.ToArray())
     let mutable stopped = false
@@ -388,7 +396,9 @@ type RemoteDesktopService(node: Node) =
         let share = active ctx payload
         if not share.Control then invalidOp "Сеанс только для просмотра"
         try
-            if Volatile.Read(&paused) = 0 then share.Apply(events, fun () -> check share)
+            share.Apply(events, fun () ->
+                check share
+                Volatile.Read(&paused) = 0)
             Task.FromResult Array.empty<byte>
         with ex ->
             share.Stop()
@@ -546,8 +556,20 @@ type RemoteDesktopService(node: Node) =
     member _.UnderControl =
         subscribers() |> Array.exists (fun s -> s.Control && not s.Ended.IsCompleted && s.Decision.IsCompletedSuccessfully && s.Decision.Result)
     member _.PauseInput() =
-        Interlocked.Increment(&paused) |> ignore
-        { new IDisposable with member _.Dispose() = Interlocked.Decrement(&paused) |> ignore }
+        // No prompt may open until the previous batch has finished and all held
+        // inputs are released. Concurrent prompts must wait for the same reset.
+        lock pauseGate (fun () ->
+            if Interlocked.Increment(&paused) = 1 then
+                try
+                    for share in subscribers() do
+                        if share.Control then share.ResetInput()
+                with _ ->
+                    Interlocked.Decrement(&paused) |> ignore
+                    reraise())
+        let mutable disposed = 0
+        { new IDisposable with
+            member _.Dispose() =
+                if Interlocked.Exchange(&disposed, 1) = 0 then Interlocked.Decrement(&paused) |> ignore }
 
     member _.SetAudioPlayer(factory) = play <- Some factory
     member _.SetAudioCapture(factory) =

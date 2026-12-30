@@ -91,7 +91,7 @@ module RemoteDesktopHost =
                     } |> ignore
                 with _ -> invite.Reject())
 
-    let private selectScreen (share: ScreenShare) =
+    let private openPortal (share: ScreenShare) =
         task {
             let! portal = WaylandDesktop.StartAsync(share.Control, share.Ended)
             try
@@ -113,6 +113,20 @@ module RemoteDesktopHost =
             with ex ->
                 (portal :> IDisposable).Dispose()
                 return raise ex
+        }
+
+    // The system picker may not identify which viewer requested a screen.
+    // Open only one at a time and skip requests that ended while waiting.
+    let private picker = new Threading.SemaphoreSlim(1,1)
+
+    let private selectScreen (share: ScreenShare) =
+        task {
+            do! picker.WaitAsync()
+            try
+                if share.Ended.IsCompleted then return false
+                else return! openPortal share
+            finally
+                picker.Release() |> ignore
         }
 
     let private show backend (service: RemoteDesktopService) (share: ScreenShare) =

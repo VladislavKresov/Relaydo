@@ -114,7 +114,11 @@ module Program =
                 | _ -> ()
 #endif
                 )
-        let code = buildAvaloniaApp().StartWithClassicDesktopLifetime(argv)
+        let code =
+            let app = buildAvaloniaApp()
+            if OperatingSystem.IsLinux() then
+                app.StartWithClassicDesktopLifetime(argv, Avalonia.Controls.ShutdownMode.OnMainWindowClose)
+            else app.StartWithClassicDesktopLifetime(argv)
         // Close files of running transfers so they resume cleanly next time.
         runtime.ShutdownAsync().Wait(TimeSpan.FromSeconds 5.0) |> ignore
         code, restartPath
@@ -148,7 +152,12 @@ module Program =
         | None -> ()
         | Some path ->
             let startInfo = ProcessStartInfo(path)
-            argv |> Array.iter startInfo.ArgumentList.Add
+            // Pairing invitations and startup switches are one-shot arguments.
+            match dataDirOverride argv with
+            | NonNull path ->
+                startInfo.ArgumentList.Add "--data-dir"
+                startInfo.ArgumentList.Add path
+            | _ -> ()
             use _process = Process.Start(startInfo)
             ()
         code

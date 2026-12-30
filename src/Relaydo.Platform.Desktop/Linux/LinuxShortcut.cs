@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.Versioning;
@@ -20,21 +19,10 @@ public static class LinuxShortcut
 
     private static string Desktop()
     {
-        string? desktop = null;
-        if (File.Exists("/usr/bin/xdg-user-dir"))
-        {
-            using var tool = Process.Start(new ProcessStartInfo("/usr/bin/xdg-user-dir", "DESKTOP")
-            {
-                UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true
-            });
-            if (tool is not null)
-            {
-                if (!tool.WaitForExit(3000)) tool.Kill();
-                else if (tool.ExitCode == 0) desktop = tool.StandardOutput.ReadToEnd().TrimEnd('\r', '\n');
-            }
-        }
-        if (string.IsNullOrEmpty(desktop))
-            desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolderOption.DoNotVerify);
+        // Read XDG_DESKTOP_DIR through .NET, including localized user-dirs.dirs
+        // and XDG_CONFIG_HOME paths with spaces. Never source a shell file.
+        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory,
+            Environment.SpecialFolderOption.DoNotVerify);
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (!Path.IsPathFullyQualified(desktop) || Path.TrimEndingDirectorySeparator(Path.GetFullPath(desktop)) == home)
             throw new DirectoryNotFoundException();

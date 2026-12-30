@@ -245,6 +245,65 @@ let ``control needs both grants and local consent, stops and releases on revocat
     }
 
 [<Fact>]
+let ``input pause waits for active input, releases held keys and ignores input until the last resume`` () =
+    task {
+        use hostDir = new TestDirectory()
+        use viewerDir = new TestDirectory()
+        use host = new TestNode(hostDir.Path, "Host")
+        use viewer = new TestNode(viewerDir.Path, "Viewer")
+        let sharing = RemoteDesktopService(host.Node)
+        let events = Collections.Concurrent.ConcurrentQueue<InputKind>()
+        let entered = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        use finishKey = new ManualResetEventSlim()
+        let input =
+            { new IDesktopInput with
+                member _.Apply e =
+                    events.Enqueue e.Kind
+                    if e.Kind = InputKind.KeyDown then
+                        entered.TrySetResult() |> ignore
+                        if not (finishKey.Wait timeout) then failwith "Timed out waiting to finish key down"
+                member _.Dispose() = () }
+        sharing.EnableControl((fun invite -> Assert.True(invite.ApproveControl input)), fun () -> [|1uy|])
+        do! host.StartAsync()
+        do! viewer.StartAsync()
+        let! _ = pairByCode host viewer
+        host.Node.SetPermissions(viewer.Id, Permission.RemoteView ||| Permission.RemoteControl)
+        let id = Guid.NewGuid().ToByteArray()
+        let! _ = viewer.Node.CallAsync(host.Id, "desktop.v2.control", id)
+        let send (kind: InputKind) value =
+            let payload = Array.append id [|byte kind; 0uy; 0uy; 0uy; 0uy; value; 0uy|]
+            viewer.Node.CallAsync(host.Id, "desktop.v2.input", payload) :> Task
+
+        do! send InputKind.Down 1uy
+        let key = send InputKind.KeyDown 65uy
+        do! entered.Task.WaitAsync(timeout)
+        let pausing = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        let pause = Task.Run(fun () -> pausing.SetResult(); sharing.PauseInput())
+        try
+            do! pausing.Task.WaitAsync(timeout)
+            let! _ = Task.WhenAny(pause :> Task, Task.Delay 100)
+            Assert.False(pause.IsCompleted, "PauseInput returned during an active Apply")
+        finally finishKey.Set()
+        do! key
+        use! first = pause.WaitAsync(timeout)
+        let reset = [InputKind.Down; InputKind.KeyDown; InputKind.Reset]
+        Assert.Equal<InputKind list>(reset, List.ofSeq events)
+
+        use second = sharing.PauseInput()
+        do! send InputKind.KeyUp 65uy
+        do! send InputKind.Up 1uy
+        do! send InputKind.Down 2uy
+        first.Dispose()
+        first.Dispose()
+        do! send InputKind.KeyDown 66uy
+        Assert.Equal<InputKind list>(reset, List.ofSeq events)
+        second.Dispose()
+        do! send InputKind.Move 0uy
+        Assert.Equal<InputKind list>(reset @ [InputKind.Move], List.ofSeq events)
+        do! sharing.StopAsync()
+    }
+
+[<Fact>]
 let ``decoder rejection falls back to JPEG without renewing consent`` () =
     task {
         use dirA = new TestDirectory()

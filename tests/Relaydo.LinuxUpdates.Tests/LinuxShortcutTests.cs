@@ -25,6 +25,7 @@ public sealed class LinuxShortcutTests
     [LinuxFact]
     public void UsesXdgDesktopAndNeverOverwritesAnUnrelatedLauncher()
     {
+        var originalDesktop = Environment.GetEnvironmentVariable("XDG_DESKTOP_DIR");
         var originalHome = Environment.GetEnvironmentVariable("HOME");
         var originalConfig = Environment.GetEnvironmentVariable("XDG_CONFIG_HOME");
         var originalData = Environment.GetEnvironmentVariable("XDG_DATA_HOME");
@@ -36,13 +37,10 @@ public sealed class LinuxShortcutTests
             var data = root.CreateSubdirectory("Общие данные").FullName;
             var desktop = Path.Combine(home, "Рабочий стол");
             Environment.SetEnvironmentVariable("HOME", home);
+            Environment.SetEnvironmentVariable("XDG_DESKTOP_DIR", null);
             Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", config);
             Environment.SetEnvironmentVariable("XDG_DATA_HOME", data);
             File.WriteAllText(Path.Combine(config, "user-dirs.dirs"), "XDG_DESKTOP_DIR=\"$HOME/Рабочий стол\"\n");
-
-            if (!File.Exists("/usr/bin/xdg-user-dir"))
-                Assert.Equal(desktop, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory,
-                    Environment.SpecialFolderOption.DoNotVerify));
 
             var executable = Path.Combine(home, "Моя программа");
             var profile = Path.Combine(home, "Профиль 50%");
@@ -70,10 +68,14 @@ public sealed class LinuxShortcutTests
             File.WriteAllText(launcher, other);
             Assert.Throws<IOException>(() => LinuxShortcut.Install(executable, null, Stream.Null));
             Assert.Equal(other, File.ReadAllText(launcher));
+            Environment.SetEnvironmentVariable("XDG_DESKTOP_DIR", home + "/");
+            Assert.Throws<DirectoryNotFoundException>(() => LinuxShortcut.Install(executable, null, Stream.Null));
+            Assert.False(File.Exists(Path.Combine(home, "Relaydo.desktop")));
             Assert.Equal(image, File.ReadAllBytes(icon));
         }
         finally
         {
+            Environment.SetEnvironmentVariable("XDG_DESKTOP_DIR", originalDesktop);
             Environment.SetEnvironmentVariable("HOME", originalHome);
             Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", originalConfig);
             Environment.SetEnvironmentVariable("XDG_DATA_HOME", originalData);

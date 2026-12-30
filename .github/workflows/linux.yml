@@ -27,7 +27,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils libx11-6 libxss1 libxtst6 \
-            libxrandr2 libxfixes3 libxkbcommon0 libx11-xcb1 libxcb-shm0 libfontconfig1 xdg-user-dirs \
+            libxrandr2 libxfixes3 libxkbcommon0 libx11-xcb1 libxcb-shm0 libfontconfig1 \
             dbus-daemon python3-gi gir1.2-glib-2.0 pipewire pipewire-bin wireplumber \
             gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire
       - name: Check Wayland consent, capture, input and revocation on a private bus

@@ -84,11 +84,19 @@ public sealed class WaylandDesktop : IDesktopInput
             {
                 await Task.Factory.StartNew(() =>
                 {
+                    using var login = new LoginSession();
+                    long nextCheck = 0;
                     using var pipe = new WaylandPipeWire(fd, portal.Node, portal.Serial);
                     try
                     {
                         while (!_ended.IsCompleted && !Closed.IsCompleted)
                         {
+                            // A compositor can freeze a stream on lock without closing the portal.
+                            if (Environment.TickCount64 >= nextCheck)
+                            {
+                                if (!login.Unlocked) throw new OperationCanceledException("Desktop locked.");
+                                nextCheck = Environment.TickCount64 + 100;
+                            }
                             if (!pipe.Poll() || _ready.Task.IsCompleted) continue;
                             _pipe = pipe;
                             _ready.TrySetResult();

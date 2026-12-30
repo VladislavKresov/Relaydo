@@ -8,9 +8,9 @@ namespace Relaydo.Platform.Desktop.Linux;
 internal sealed class X11Display : IDisposable
 {
     internal const string Xlib = "libX11.so.6";
-    private const string Randr = "libXrandr.so.2", Saver = "libXss.so.1", Systemd = "libsystemd.so.0";
+    private const string Randr = "libXrandr.so.2", Saver = "libXss.so.1";
     private readonly bool hasSaver, hasMonitors;
-    private nint bus;
+    private readonly LoginSession? login;
     internal nint Handle { get; private set; }
     internal nuint Root { get; }
     internal int Screen { get; }
@@ -58,36 +58,11 @@ internal sealed class X11Display : IDisposable
             }
             try { hasSaver = XScreenSaverQueryExtension(Handle, out _, out _) != 0; }
             catch (Exception ex) when (Missing(ex)) { }
-            ConnectLogin();
-            Require(hasSaver || bus != 0);
+            login = new LoginSession();
+            Require(hasSaver || login.Available);
         }
         catch { Dispose(); throw; }
     }
-
-    // An X server may run without logind (e.g. Xvfb). When logind describes our
-    // session, losing access to its lock state mid-session must stop the share.
-    private void ConnectLogin()
-    {
-        try
-        {
-            if (sd_bus_open_system(out nint candidate) < 0) return;
-            try
-            {
-                if (sd_bus_set_method_call_timeout(candidate, 250_000) >= 0 &&
-                    ReadFlag(candidate, "Active", out _) && ReadFlag(candidate, "LockedHint", out _))
-                {
-                    bus = candidate;
-                    candidate = 0;
-                }
-            }
-            finally { if (candidate != 0) sd_bus_unref(candidate); }
-        }
-        catch (Exception ex) when (Missing(ex)) { }
-    }
-
-    private static bool ReadFlag(nint connection, string property, out int value) =>
-        sd_bus_get_property_trivial(connection, "org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
-            "org.freedesktop.login1.Session", property, 0, (byte)'b', out value) >= 0;
 
     internal bool Supports(string extension) => XQueryExtension(Handle, extension, out _, out _, out _) != 0;
 
@@ -96,9 +71,7 @@ internal sealed class X11Display : IDisposable
         Require(Handle != 0);
         if (hasSaver)
             Require(XScreenSaverQueryInfo(Handle, Root, out var state) != 0 && state.State is 0 or 2);
-        if (bus != 0)
-            Require(ReadFlag(bus, "Active", out int active) && active != 0 &&
-                    ReadFlag(bus, "LockedHint", out int locked) && locked == 0);
+        Require(login is { Unlocked: true });
     }
 
     internal readonly record struct Area(int X, int Y, int Width, int Height);
@@ -131,7 +104,7 @@ internal sealed class X11Display : IDisposable
 
     public void Dispose()
     {
-        if (bus != 0) { sd_bus_unref(bus); bus = 0; }
+        login?.Dispose();
         if (Handle != 0) { XCloseDisplay(Handle); Handle = 0; }
     }
 
@@ -163,9 +136,4 @@ internal sealed class X11Display : IDisposable
     [DllImport(Randr)] private static extern void XRRFreeMonitors(nint monitors);
     [DllImport(Saver)] private static extern int XScreenSaverQueryExtension(nint d, out int ev, out int error);
     [DllImport(Saver)] private static extern int XScreenSaverQueryInfo(nint d, nuint w, out SaverInfo info);
-    [DllImport(Systemd)] private static extern int sd_bus_open_system(out nint bus);
-    [DllImport(Systemd)] private static extern nint sd_bus_unref(nint bus);
-    [DllImport(Systemd)] private static extern int sd_bus_set_method_call_timeout(nint bus, ulong microseconds);
-    [DllImport(Systemd)] private static extern int sd_bus_get_property_trivial(nint bus, string destination, string path,
-        string iface, string member, nint error, byte type, out int value);
 }

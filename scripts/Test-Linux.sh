@@ -7,7 +7,7 @@ trap 'rm -f -- "$log"' EXIT
 check() {
     "$@" 2>&1 | tee "$log" || {
         if [[ ${GITHUB_ACTIONS:-} == true ]]; then
-            tail -c 2300 "$log" | while IFS= read -r line; do
+            tail -n 10 "$log" | while IFS= read -r line; do
                 echo "::error::${line//%/%25}"
             done
         fi
