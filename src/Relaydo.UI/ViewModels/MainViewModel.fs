@@ -1,5 +1,6 @@
 namespace Relaydo.ViewModels
 
+open Relaydo
 open System
 open System.Collections.ObjectModel
 open System.Net
@@ -17,8 +18,9 @@ type PluginItemViewModel(host: PluginHost, id: string, refreshAll: unit -> unit)
     let status () = host.Plugins |> List.find (fun p -> p.Metadata.Id = id)
     let metadata = (status ()).Metadata
 
-    member _.Name = metadata.Name
-    member _.Description = metadata.Description
+    member _.Id = id
+    member _.Name = LocalText.pluginName metadata
+    member _.Description = LocalText.pluginDescription metadata
     member _.CanChange = not metadata.Required
 
     member _.Enabled
@@ -31,38 +33,33 @@ type PluginItemViewModel(host: PluginHost, id: string, refreshAll: unit -> unit)
     member _.Status =
         let plugin = status ()
         let missing = plugin.MissingDependencies
-        if metadata.Required then "Обязательный"
+        if metadata.Required then (Locale.Text("Обязательный", "Required"))
         elif plugin.EnabledOnRestart && not missing.IsEmpty then
             let names =
                 host.Plugins
-                |> List.choose (fun p -> if List.contains p.Metadata.Id missing then Some p.Metadata.Name else None)
+                |> List.choose (fun p -> if List.contains p.Metadata.Id missing then Some (LocalText.pluginName p.Metadata) else None)
                 |> String.concat ", "
-            if plugin.IsActive then $"Будет выключен при перезапуске. Требуется: {names}"
-            else $"Требуется: {names}"
+            if plugin.IsActive then (Locale.Text($"Будет выключен при перезапуске. Требуется: {names}", $"Will be disabled on restart. Requires {names}."))
+            else (Locale.Text($"Требуется: {names}", $"Requires {names}"))
         elif plugin.IsActive <> plugin.EnabledOnRestart then
-            if plugin.EnabledOnRestart then "Будет включён при перезапуске" else "Будет выключен при перезапуске"
-        elif plugin.IsActive then "Включён"
-        else "Выключен"
+            if plugin.EnabledOnRestart then (Locale.Text("Будет включён при перезапуске", "Will be enabled on restart")) else (Locale.Text("Будет выключен при перезапуске", "Will be disabled on restart"))
+        elif plugin.IsActive then (Locale.Text("Включён", "Enabled"))
+        else (Locale.Text("Выключен", "Disabled"))
 
     member _.Refresh() =
+        this.Notify(nameof this.Name)
+        this.Notify(nameof this.Description)
         this.Notify(nameof this.Enabled)
         this.Notify(nameof this.Status)
 
-type RelayedDeviceViewModel(device: RelayedDevice, request: RelayedDevice -> Task) =
-    let command = AsyncRelayCommand(fun () -> request device)
-
-    member _.Device = device
-    member _.Name = device.Name
-    member _.Detail = $"{device.Platform} · {Format.shortId device.DeviceId} · через {device.ViaName}"
-    member _.RequestCommand = command
-
 type RelayPairingRequestViewModel(request: RelayPairingRequest, reply: Guid -> bool -> unit) =
+    inherit ViewModelBase()
     let accept = RelayCommand(fun () -> reply request.Id true)
     let decline = RelayCommand(fun () -> reply request.Id false)
 
     member _.Id = request.Id
     member _.Name = request.DeviceName
-    member _.Detail = $"{Format.shortId request.DeviceId} · через {request.ViaName}"
+    member _.Detail = (Locale.Text($"{Format.shortId request.DeviceId} · через {request.ViaName}", $"{Format.shortId request.DeviceId} · via {request.ViaName}"))
     member _.AcceptCommand = accept
     member _.DeclineCommand = decline
 
@@ -70,24 +67,14 @@ type RelayPairingRequestViewModel(request: RelayPairingRequest, reply: Guid -> b
 type MainViewModel(runtime: AppRuntime option) as this =
     inherit ViewModelBase()
 
-    let localApps =
-        [ match runtime with
-          | Some rt ->
-              let actions = rt.Extensions.Actions
-              for action in actions do
-                  if ExtensionLayout.tryRead action |> Option.bind _.Chat |> Option.isSome then
-                      yield RemoteActionViewModel(rt.Automations, rt.Node.DeviceId, action, actions)
-          | None -> () ]
     let paired = ObservableCollection<PeerItemViewModel>()
-    let nearby = ObservableCollection<NearbyItemViewModel>()
-    let relayed = ObservableCollection<RelayedDeviceViewModel>()
     let relayRequests = ObservableCollection<RelayPairingRequestViewModel>()
-    let mutable relayStatus = ""
-    let relayTabIndex = 5
+    let appsTabIndex = 5
+    let apps = ApplicationsViewModel(runtime, fun id -> this.OpenDevice id)
     let log = runtime |> Option.map (fun r -> r.CreateLogger "Relaydo.UI")
 
-    let mutable statusMessage = ""
-    let mutable networkText = "Запуск…"
+    let statusMessage = DisplayText((fun () -> this.Notify(nameof this.StatusMessage)), (fun () -> ""))
+    let mutable networkText = (Locale.Text("Запуск…", "Starting…"))
     let mutable offer: PairingOffer option = None
     let mutable offerQr: Bitmap | null = null
     let mutable offerRemaining = ""
@@ -95,10 +82,11 @@ type MainViewModel(runtime: AppRuntime option) as this =
     let mutable pairCode = ""
     let mutable pairLink = ""
     let mutable busy = false
-    let mutable selfTestStatus = "Не запускалась"
+    let selfTestStatus = DisplayText((fun () -> this.Notify(nameof this.SelfTestStatus)), (fun () -> (Locale.Text("Не запускалась", "Not run yet"))))
     let mutable refreshQueued = 0
     let mutable ui: IUiServices | null = null
     let mutable selectedTab = 0
+    let mutable chatVisible = false
     let mutable selectedDevice: DeviceViewModel | null = null
 
     let node = runtime |> Option.map (fun r -> r.Node)
@@ -114,7 +102,7 @@ type MainViewModel(runtime: AppRuntime option) as this =
                 let refresh () = for item in pluginItems do item.Refresh()
                 pluginItems.Add(PluginItemViewModel(r.Plugins, status.Metadata.Id, refresh)))
 
-    let setStatus (text: string) = this.StatusMessage <- text
+    let setStatus format = statusMessage.Show(format)
 
     let onUi (action: unit -> unit) =
         if Dispatcher.UIThread.CheckAccess() then action () else Dispatcher.UIThread.Post(fun () -> action ())
@@ -134,54 +122,62 @@ type MainViewModel(runtime: AppRuntime option) as this =
                             | :? PeerUnavailableException as p -> p.Message
                             | :? RpcException as r -> r.Message
                             | _ -> ex.Message
-                        setStatus $"Ошибка: {message}"
+                        setStatus (fun () -> (Locale.Text($"Ошибка: {LocalText.error message}", $"Error: {LocalText.error message}")))
                         log |> Option.iter (fun l -> l.LogWarning(ex, "UI action failed"))
                 finally
                     this.Busy <- false
         }
 
+    let remoteControlActive () =
+        runtime |> Option.bind _.RemoteDesktop |> Option.exists _.UnderControl
+
     let replyToRelayPairing id accept =
         match node with
+        | _ when accept && remoteControlActive () ->
+            setStatus (fun () -> Locale.Text("Сначала завершите удалённое управление.", "End remote control first."))
         | Some n when n.ReplyToRelayPairing(id, accept) ->
-            setStatus (if accept then "Запрос принят. Устанавливаем соединение…" else "Запрос отклонён")
-        | _ -> setStatus "Запрос уже закрыт или истёк"
+            setStatus (fun () -> if accept then Locale.Text("Запрос принят. Устанавливаем соединение…", "Request accepted. Connecting…") else Locale.Text("Запрос отклонён", "Request declined"))
+        | _ -> setStatus (fun () -> Locale.Text("Запрос уже закрыт или истёк", "The request has closed or expired."))
 
+    let pendingPairs = Collections.Generic.HashSet<string>()
     let requestRelayPairing (device: RelayedDevice) : Task =
         task {
             match node with
             | None -> ()
-            | Some n ->
-                this.RelayStatus <- $"Запрос для «{device.Name}» отправляется. Ожидаем подтверждения до 60 секунд."
+            | Some _ when remoteControlActive () ->
+                setStatus (fun () -> Locale.Text("Сначала завершите удалённое управление.", "End remote control first."))
+            | Some n when n.Peers.TryFind device.DeviceId |> Option.exists (fun peer -> not peer.RevokedByPeer) -> ()
+            | Some n when pendingPairs.Add device.DeviceId ->
+                setStatus (fun () -> Locale.Text($"Ждём подтверждения от «{device.Name}» до 60 секунд.", $"Waiting up to 60 seconds for “{device.Name}” to accept."))
                 try
-                    let! peer = n.RequestRelayPairingAsync device
-                    this.RelayStatus <- $"Спарено с «{peer.Name}» через «{device.ViaName}»"
-                with ex ->
-                    this.RelayStatus <- ex.Message
-                    log |> Option.iter (fun l -> l.LogWarning(ex, "Pairing requested through a relay failed"))
+                    try
+                        let! peer = n.RequestRelayPairingAsync device
+                        setStatus (fun () -> Locale.Text($"Устройство «{peer.Name}» добавлено через «{device.ViaName}»", $"Added “{peer.Name}” via “{device.ViaName}”"))
+                    with ex ->
+                        statusMessage.Error ex.Message
+                        log |> Option.iter (fun l -> l.LogWarning(ex, "Pairing requested through a relay failed"))
+                finally
+                    pendingPairs.Remove device.DeviceId |> ignore
+            | _ -> ()
         }
 
-    let refreshRelayDevices () : Task =
-        task {
-            match node with
-            | None -> ()
-            | Some n ->
-                let! devices = n.ListRelayedDevicesAsync()
-                for existing in List.ofSeq relayed do
-                    if not (devices |> List.contains existing.Device) then relayed.Remove existing |> ignore
-                for device in devices do
-                    if not (relayed |> Seq.exists (fun row -> row.Device = device)) then
-                        relayed.Add(RelayedDeviceViewModel(device, requestRelayPairing))
-                this.Notify(nameof this.HasRelayedDevices)
-        }
+    let directory =
+        DeviceDirectory(runtime, (fun d -> this.Choose d), requestRelayPairing, fun () ->
+            this.Notify(nameof this.NearbyDevices)
+            this.Notify(nameof this.HasNearby)
+            this.Notify(nameof this.AvailableDevices)
+            this.Notify(nameof this.HasAvailableDevices))
 
-    let refreshRelayCommand = AsyncRelayCommand(Func<Task>(refreshRelayDevices))
+    let syncPages force =
+        directory.Sync(selectedTab = 0 && BackgroundMode.Visible, force)
+        if selectedTab = appsTabIndex && BackgroundMode.Visible then apps.Sync(force)
 
     let refresh () =
         match node with
         | None -> ()
         | Some n ->
             this.NetworkText <-
-                if n.ListenPort > 0 then $"Слушает порт {n.ListenPort}" else "Сеть не запущена"
+                if n.ListenPort > 0 then (Locale.Text($"Слушает порт {n.ListenPort}", $"Listening on port {n.ListenPort}")) else (Locale.Text("Сеть не запущена", "Network not running"))
 
             // Pairing offer
             let current = n.CurrentOffer
@@ -211,6 +207,7 @@ type MainViewModel(runtime: AppRuntime option) as this =
                         let i = PeerItemViewModel(r.DeviceId, this.Ping, this.Remove, this.OpenDevice)
                         paired.Add i
                         i
+                item.DeviceOs <- r.Platform
                 item.Name <- r.Name
                 item.Platform <- if r.Name = r.TechnicalName then r.Platform else $"{r.Platform} · {r.TechnicalName}"
                 item.Status <- n.Status r.DeviceId
@@ -218,22 +215,26 @@ type MainViewModel(runtime: AppRuntime option) as this =
                 item.Detail <-
                     match n.TryGetSession r.DeviceId with
                     | Some s ->
-                        let ep = match s.RemoteEndPoint with null -> "" | ep -> string ep
-                        let via = if s.Direction = Outbound then "→" else "←"
-                        $"{via} {ep}" + (if s.IsDegraded then " · UDP недоступен" else "")
+                        let connection =
+                            match s.RelayDeviceId with
+                            | Some id ->
+                                let name = n.Peers.TryFind id |> Option.map _.Name |> Option.defaultValue (Format.shortId id)
+                                Locale.Text($"Через «{name}»", $"Via “{name}”")
+                            | None ->
+                                let ep = match s.RemoteEndPoint with null -> "" | ep -> string ep
+                                let direction = if s.Direction = Outbound then "→" else "←"
+                                $"{direction} {ep}"
+                        connection + (if s.IsDegraded then (Locale.Text(" · UDP недоступен", " · UDP unavailable")) else "")
                     | None ->
                         match r.LastSeen with
-                        | Some t -> $"был {Format.ago t}"
-                        | None -> "ещё не подключалось"
+                        | Some t -> (Locale.Text($"был {Format.ago t}", $"last seen {Format.ago t}"))
+                        | None -> (Locale.Text("ещё не подключалось", "never connected"))
 
-            // Nearby, not paired
-            let pairedIds = records |> List.map (fun r -> r.DeviceId) |> Set.ofList
-            nearby.Clear()
-            for d in n.Discovered do
-                if not (pairedIds.Contains d.DeviceId) then
-                    nearby.Add(NearbyItemViewModel(d, this.Choose))
-            this.Notify(nameof this.HasNearby)
+            syncPages false
+            this.Notify(nameof this.PairedCount)
+            this.Notify(nameof this.IsListening)
             this.Notify(nameof this.HasPaired)
+            this.Notify(nameof this.HasTrustedPeer)
 
             let requests = n.RelayPairingRequests
             for row in List.ofSeq relayRequests do
@@ -244,27 +245,27 @@ type MainViewModel(runtime: AppRuntime option) as this =
                     relayRequests.Add(RelayPairingRequestViewModel(request, replyToRelayPairing))
                     match ui with
                     | null -> ()
-                    | services -> services.Notify("Запрос на спаривание", $"«{request.DeviceName}» · вкладка «Через соседей»")
-            this.Notify(nameof this.RelayTabHeader)
+                    | services -> services.Notify((Locale.Text("Запрос на спаривание", "Pairing request")), (Locale.Text($"«{request.DeviceName}» · Устройства → Входящие запросы", $"“{request.DeviceName}” · Devices → Incoming requests")))
             this.Notify(nameof this.HasRelayRequests)
 
             // The open device page and the transfer list.
             match selectedDevice with
             | null -> ()
             | d when records |> List.exists (fun r -> r.DeviceId = d.DeviceId) ->
-                if selectedTab = 1 then d.Refresh()
+                if selectedTab = 1 then d.Refresh(chatVisible && BackgroundMode.Visible)
                 this.Notify(nameof this.DeviceTabHeader)
             | _ ->
                 this.SelectedDevice <- null
                 if selectedTab = 1 then this.SelectedTab <- 0
             transfersVm |> Option.iter (fun t -> t.Refresh())
             this.Notify(nameof this.TransfersHeader)
+            this.Notify(nameof this.HasActiveTransfers)
 
     let queueRefresh () =
-        if Interlocked.Exchange(&refreshQueued, 1) = 0 then
+        if BackgroundMode.Visible && Interlocked.Exchange(&refreshQueued, 1) = 0 then
             Dispatcher.UIThread.Post(fun () ->
                 Volatile.Write(&refreshQueued, 0)
-                refresh ())
+                if BackgroundMode.Visible then refresh ())
 
     let showCode () =
         match node with
@@ -291,12 +292,12 @@ type MainViewModel(runtime: AppRuntime option) as this =
             task {
                 match node, parseEndPoint pairAddress with
                 | Some n, Some ep ->
-                    setStatus $"Спаривание с {ep}…"
+                    setStatus (fun () -> (Locale.Text($"Спаривание с {ep}…", $"Pairing with {ep}…")))
                     let! record = n.PairWithCodeAsync(ep, pairCode)
-                    setStatus $"Спарено с «{record.Name}». Проверьте, что на нём показан код устройства {Format.shortId record.DeviceId}"
+                    setStatus (fun () -> (Locale.Text($"Спарено с «{record.Name}». Проверьте, что на нём показан код устройства {Format.shortId record.DeviceId}", $"Paired with “{record.Name}”. Verify that it displays device code {Format.shortId record.DeviceId}.")))
                     this.PairCode <- ""
                     this.PairAddress <- ""
-                | _, None -> setStatus "Введите адрес устройства: IP или IP:порт"
+                | _, None -> setStatus (fun () -> (Locale.Text("Введите адрес устройства: IP или IP:порт", "Enter the device IP address, optionally followed by :port.")))
                 | None, _ -> ()
             })
 
@@ -305,9 +306,9 @@ type MainViewModel(runtime: AppRuntime option) as this =
             task {
                 match node with
                 | Some n ->
-                    setStatus "Спаривание по ссылке…"
+                    setStatus (fun () -> (Locale.Text("Спаривание по ссылке…", "Pairing via link…")))
                     let! record = n.PairWithLinkAsync pairLink
-                    setStatus $"Спарено с «{record.Name}»"
+                    setStatus (fun () -> (Locale.Text($"Спарено с «{record.Name}»", $"Paired with “{record.Name}”")))
                     this.PairLink <- ""
                 | None -> ()
             })
@@ -315,25 +316,28 @@ type MainViewModel(runtime: AppRuntime option) as this =
     let runSelfTest () : Task =
         task {
             match runtime with
-            | None -> this.SelfTestStatus <- "Недоступно в дизайнере"
+            | None -> selfTestStatus.Show(fun () -> (Locale.Text("Недоступно в дизайнере", "Unavailable in the designer")))
             | Some rt ->
-                this.SelfTestStatus <- "Выполняется…"
+                selfTestStatus.Show(fun () -> (Locale.Text("Выполняется…", "Running…")))
                 try
                     let netLog = NetSyncLogger(rt.CreateLogger "NetSync")
                     let! r = NetSyncDiagnostics.runLoopbackAsync rt.Identity netLog CancellationToken.None
-                    let ms (t: TimeSpan) = t.TotalMilliseconds.ToString("0.0")
-                    this.SelfTestStatus <-
-                        $"OK: {ms r.Total} мс (TCP {ms r.TcpRoundTrip} мс, UDP {ms r.UdpRoundTrip} мс)"
-                        + (if r.Degraded then "; UDP недоступен" else "")
+                    selfTestStatus.Show(fun () ->
+                        let ms = Format.milliseconds
+                        $"OK · {ms r.Total} (TCP {ms r.TcpRoundTrip}, UDP {ms r.UdpRoundTrip})"
+                        + (if r.Degraded then (Locale.Text(" · UDP недоступен", " · UDP unavailable")) else ""))
                 with ex ->
-                    this.SelfTestStatus <- $"Ошибка: {ex.Message}"
+                    let message = ex.Message
+                    selfTestStatus.Show(fun () -> (Locale.Text($"Ошибка: {LocalText.error message}", $"Error: {LocalText.error message}")))
         }
 
     let showCodeCommand = RelayCommand(showCode)
     let cancelOfferCommand = RelayCommand(cancelOffer)
     let pairByCodeCommand = AsyncRelayCommand(Func<Task>(pairByCode))
     let pairByLinkCommand = AsyncRelayCommand(Func<Task>(pairByLink))
-    let reconnectCommand = RelayCommand(fun () -> node |> Option.iter (fun n -> n.ReconnectNow()))
+    let reconnectCommand = RelayCommand(fun () ->
+        node |> Option.iter (fun n -> n.ReconnectNow())
+        syncPages true)
     let selfTestCommand = AsyncRelayCommand(Func<Task>(runSelfTest))
 
     let notify (title: string) (message: string) =
@@ -345,9 +349,33 @@ type MainViewModel(runtime: AppRuntime option) as this =
     let peerName (rt: AppRuntime) (peerId: string) =
         rt.Peers.TryFind peerId |> Option.map (fun p -> p.Name) |> Option.defaultValue (Format.shortId peerId)
 
+    let refreshLanguage () =
+        refresh ()
+        for item in paired do
+            item.Notify(nameof item.StatusText)
+            item.Notify(nameof item.PingText)
+        directory.RefreshLanguage()
+        for item in relayRequests do item.Notify(nameof item.Detail)
+        for item in pluginItems do item.Refresh()
+        apps.RefreshLanguage()
+        match this.SharedFolders with
+        | null -> ()
+        | folders ->
+            for folder in folders.Items do folder.Notify(nameof folder.AudienceText)
+        match selectedDevice with
+        | null -> ()
+        | device -> device.RefreshLanguage()
+        for label in [ nameof this.DeviceTabHeader
+                       nameof this.StatusMessage
+                       nameof this.SelfTestStatus
+                       nameof this.KeyStoreName
+                       nameof this.ExtensionSummary ] do
+            this.Notify label
+
     do
         match runtime with
         | Some rt ->
+            Locale.Changed.Add(fun () -> onUi refreshLanguage)
             let n = rt.Node
             n.StateChanged.Add(fun () -> queueRefresh ())
             rt.Chat |> Option.iter (fun chat ->
@@ -355,7 +383,7 @@ type MainViewModel(runtime: AppRuntime option) as this =
                 chat.MessageReceived.Add(fun m ->
                     onUi (fun () ->
                         let viewing =
-                            selectedTab = 1
+                            BackgroundMode.Visible && chatVisible && selectedTab = 1
                             && match selectedDevice with
                                | null -> false
                                | d -> d.DeviceId = m.PeerId
@@ -367,23 +395,37 @@ type MainViewModel(runtime: AppRuntime option) as this =
                 files.Finished.Add(fun t ->
                     let who = peerName rt t.PeerId
                     match t.Direction, t.State with
-                    | Receiving, Completed -> notify $"Получено от {who}" $"{t.Title} → {rt.ReceiveDirectory}"
-                    | Sending, Completed -> notify $"Отправлено: {who}" t.Title
-                    | _, Failed reason -> notify $"Передача не удалась ({who})" $"{t.Title}: {reason}"
+                    | Receiving, Completed -> notify (Locale.Text($"Получено от {who}", $"Received from {who}")) $"{Format.transferTitle t} → {rt.ReceiveDirectory}"
+                    | Sending, Completed -> notify (Locale.Text($"Отправлено: {who}", $"Sent to {who}")) (Format.transferTitle t)
+                    | _, Failed reason -> notify (Locale.Text($"Передача не удалась ({who})", $"Transfer failed ({who})")) $"{Format.transferTitle t}: {LocalText.error reason}"
                     | _ -> ()))
             n.PairingCompleted.Add(fun record ->
-                onUi (fun () -> setStatus $"Спарено с «{record.Name}» (код устройства {Format.shortId record.DeviceId})"))
-            DispatcherTimer.Run((fun () -> refresh (); true), TimeSpan.FromSeconds 1.0) |> ignore
-            if rt.Plugins.IsActive "relay" then
-                DispatcherTimer.Run((fun () ->
-                    if selectedTab = relayTabIndex && refreshRelayCommand.CanExecute null then
-                        refreshRelayCommand.Execute null
-                    true), TimeSpan.FromSeconds 8.0) |> ignore
+                onUi (fun () -> setStatus (fun () -> (Locale.Text($"Спарено с «{record.Name}» (код устройства {Format.shortId record.DeviceId})", $"Paired with “{record.Name}” (device code {Format.shortId record.DeviceId})")))))
+            let uiTimer = DispatcherTimer(Interval = TimeSpan.FromSeconds 1.)
+            let relayTimer = DispatcherTimer(Interval = TimeSpan.FromSeconds 30.)
+            uiTimer.Tick.Add(fun _ -> refresh ())
+            relayTimer.Tick.Add(fun _ -> syncPages true)
+            let syncTimers () =
+                // Network, message and file events already schedule a refresh.
+                // Keep a fast clock only for visible live controls and countdowns.
+                let seconds = if offer.IsSome || selectedTab = 1 || selectedTab = 2 then 1. else 15.
+                let interval = TimeSpan.FromSeconds seconds
+                if uiTimer.Interval <> interval then uiTimer.Interval <- interval
+                uiTimer.IsEnabled <- BackgroundMode.Visible
+                relayTimer.IsEnabled <- BackgroundMode.Visible && selectedTab = 0 && rt.Plugins.IsActive "relay"
+            this.PropertyChanged.Add(fun change ->
+                if change.PropertyName = nameof this.SelectedTab || change.PropertyName = nameof this.IsOfferOpen then syncTimers ())
+            BackgroundMode.VisibilityChanged.Add(fun visible ->
+                syncTimers ()
+                syncPages visible
+                if visible then refresh ())
+            syncTimers ()
             rt.StartNodeAsync().ContinueWith(fun (t: Task) ->
                 onUi (fun () ->
                     if t.IsFaulted then
-                        this.NetworkText <- "Сеть не запущена"
-                        setStatus $"""Ошибка запуска сети: {(match t.Exception with null -> "" | e -> e.GetBaseException().Message)}"""
+                        this.NetworkText <- (Locale.Text("Сеть не запущена", "Network not running"))
+                        let reason = match t.Exception with null -> "" | e -> e.GetBaseException().Message
+                        setStatus (fun () -> (Locale.Text($"Ошибка запуска сети: {LocalText.error reason}", $"Could not start the network. {LocalText.error reason}")))
                     refresh ()))
             |> ignore
         | None -> ()
@@ -392,16 +434,16 @@ type MainViewModel(runtime: AppRuntime option) as this =
     new() = MainViewModel(None)
 
     // ---- this device
-    member _.DeviceName = runtime |> Option.map (fun r -> r.DeviceName) |> Option.defaultValue "Мой компьютер"
+    member _.DeviceName = runtime |> Option.map (fun r -> r.DeviceName) |> Option.defaultValue (Locale.Text("Мой компьютер", "My computer"))
     member _.TechnicalName = runtime |> Option.map (fun r -> r.Platform.DefaultDeviceName) |> Option.defaultValue ""
     member _.RenameDevice(value) =
         try
             runtime |> Option.iter (fun r -> r.RenameDevice value)
             this.Notify(nameof this.DeviceName)
-            setStatus "Имя устройства обновлено"
+            setStatus (fun () -> (Locale.Text("Имя устройства обновлено", "Device name updated")))
             true
         with ex ->
-            setStatus ex.Message
+            statusMessage.Error ex.Message
             false
     member _.DeviceId = runtime |> Option.map (fun r -> r.Identity.DeviceId) |> Option.defaultValue "SHA256:00:11:22:33:…"
     member this.ShortId = Format.shortId this.DeviceId
@@ -410,7 +452,7 @@ type MainViewModel(runtime: AppRuntime option) as this =
     member _.KeyStoreName =
         match runtime with
         | Some r when r.Platform.KeyStore.IsProtected -> r.Platform.KeyStore.Name
-        | Some r -> $"{r.Platform.KeyStore.Name} — без защиты ОС"
+        | Some r -> (Locale.Text($"{r.Platform.KeyStore.Name} — без защиты ОС", $"{r.Platform.KeyStore.Name} — no OS protection"))
         | None -> "—"
 
     member _.DataDirectory = runtime |> Option.map (fun r -> r.Platform.AppDataDirectory) |> Option.defaultValue "—"
@@ -422,18 +464,23 @@ type MainViewModel(runtime: AppRuntime option) as this =
         and set v = this.SetProperty(&networkText, v) |> ignore
 
     member _.StatusMessage
-        with get () = statusMessage
-        and set v = this.SetProperty(&statusMessage, v) |> ignore
+        with get () = statusMessage.Value
+        and set v = statusMessage.Value <- v
 
     member _.Busy
         with get () = busy
         and set v = this.SetProperty(&busy, v) |> ignore
 
     // ---- devices
+    member _.IsListening = node |> Option.exists (fun n -> n.ListenPort > 0)
+    member _.PairedCount = paired.Count
     member _.PairedDevices = paired
-    member _.NearbyDevices = nearby
+    member _.NearbyDevices = directory.Nearby
     member _.HasPaired = paired.Count > 0
-    member _.HasNearby = nearby.Count > 0
+    member _.HasTrustedPeer = paired |> Seq.exists (fun p -> p.Status <> Revoked)
+    member _.HasNearby = not directory.Nearby.IsEmpty
+    member _.AvailableDevices = directory.Available
+    member _.HasAvailableDevices = not directory.Available.IsEmpty
 
     member internal _.Ping(deviceId: string) : Task =
         task {
@@ -441,7 +488,7 @@ type MainViewModel(runtime: AppRuntime option) as this =
             | Some n, Some item ->
                 try
                     let! rtt = n.PingAsync deviceId
-                    item.PingText <- $"{rtt.TotalMilliseconds:F1} мс"
+                    item.SetPing rtt
                 with ex ->
                     item.PingText <- ex.Message
             | _ -> ()
@@ -454,13 +501,13 @@ type MainViewModel(runtime: AppRuntime option) as this =
                 | Some n ->
                     let name = n.Peers.TryFind deviceId |> Option.map (fun r -> r.Name) |> Option.defaultValue deviceId
                     do! n.UnpairAsync deviceId
-                    setStatus $"Сопряжение с «{name}» удалено"
+                    setStatus (fun () -> (Locale.Text($"Сопряжение с «{name}» удалено", $"Unpaired from “{name}”")))
                 | None -> ()
             })
 
     member internal _.Choose(device: DiscoveredDevice) =
         this.PairAddress <- string device.EndPoint
-        setStatus $"Введите код, который показывает «{device.Name}»"
+        setStatus (fun () -> (Locale.Text($"Введите код, который показывает «{device.Name}»", $"Enter the code shown on “{device.Name}”")))
 
     /// Set by the view once it is attached to a window.
     member _.Ui
@@ -477,6 +524,13 @@ type MainViewModel(runtime: AppRuntime option) as this =
         |> Option.bind (fun r -> r.Clipboard)
         |> Option.iter (fun clipboard -> clipboard.AttachClipboard(adapter))
 
+    member _.HasFileSection = this.HasTransfers || this.HasSharedFolders
+
+    member internal _.SetChatVisible(visible) =
+        if chatVisible <> visible then
+            chatVisible <- visible
+            if visible && selectedTab = 1 && BackgroundMode.Visible then queueRefresh ()
+
     /// Device tab index stays fixed when optional tabs are hidden.
     member _.SelectedTab
         with get () = selectedTab
@@ -485,13 +539,13 @@ type MainViewModel(runtime: AppRuntime option) as this =
                 if v = 1 then
                     match selectedDevice with
                     | null -> ()
-                    | d -> d.Refresh()
-                elif v = relayTabIndex && refreshRelayCommand.CanExecute null then
-                    refreshRelayCommand.Execute null
+                    | d -> d.Refresh(chatVisible && BackgroundMode.Visible)
+                syncPages true
 
     member _.SelectedDevice
         with get () = selectedDevice
         and set v =
+            chatVisible <- false
             this.SetProperty(&selectedDevice, v) |> ignore
             this.Notify(nameof this.HasSelectedDevice)
             this.Notify(nameof this.DeviceTabHeader)
@@ -500,39 +554,30 @@ type MainViewModel(runtime: AppRuntime option) as this =
 
     member _.DeviceTabHeader =
         match selectedDevice with
-        | null -> "Устройство"
+        | null -> (Locale.Text("Устройство", "Device"))
         | d -> d.Name
 
     member _.Transfers: TransfersViewModel | null = transfersVm |> Option.toObj
 
     member _.TransfersHeader =
         match transfersVm with
-        | Some t when t.ActiveCount > 0 -> $"Передачи ({t.ActiveCount})"
-        | _ -> "Передачи"
+        | Some t when t.ActiveCount > 0 -> (Locale.Text($"Передачи ({t.ActiveCount})", $"Transfers ({t.ActiveCount})"))
+        | _ -> (Locale.Text("Передачи", "Transfers"))
 
+    member _.HasActiveTransfers = transfersVm |> Option.exists (fun t -> t.ActiveCount > 0)
     member _.HasTransfers = transfersVm.IsSome
     member _.HasSharedFolders = runtime |> Option.exists (fun r -> r.SharedFolders.IsSome)
-    member _.LocalApps = localApps
-    member _.HasLocalApps = not localApps.IsEmpty
+    member _.Apps = apps
     member _.PluginItems = pluginItems
     member _.ExtensionSummary =
         match runtime with
         | Some rt when OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || OperatingSystem.IsLinux() && not (OperatingSystem.IsAndroid()) ->
             let directory = System.IO.Path.Combine(rt.Platform.AppDataDirectory, "extensions")
             let count = rt.Extensions.Actions.Length
-            $"Внешние действия · {count}\nМанифесты API v1 — {directory}\nРазрешения выдаются на странице устройства."
-        | _ -> "На странице устройства можно запускать разрешённые действия."
-    member _.HasRelay = runtime |> Option.exists (fun r -> r.Plugins.IsActive "relay")
-    member _.RelayedDevices = relayed
-    member _.HasRelayedDevices = relayed.Count > 0
+            (Locale.Text($"Внешние действия · {count}\nМанифесты API v1 — {directory}\nРазрешения выдаются на странице устройства.", $"External actions · {count}\nAPI v1 manifests — {directory}\nManage permissions on the device page."))
+        | _ -> (Locale.Text("Открывайте приложения подключённых устройств в разделе «Приложения».", "Open apps from connected devices in Apps."))
     member _.RelayRequests = relayRequests
     member _.HasRelayRequests = relayRequests.Count > 0
-    member _.RelayTabHeader = if relayRequests.Count = 0 then "Через соседей" else $"Через соседей ({relayRequests.Count})"
-    member _.RefreshRelayCommand = refreshRelayCommand
-    member _.RelayStatus
-        with get () = relayStatus
-        and set v = this.SetProperty(&relayStatus, v) |> ignore
-
     member val SharedFolders: SharedFoldersViewModel | null =
         runtime
         |> Option.bind (fun r -> r.SharedFolders |> Option.map (fun store ->
@@ -586,7 +631,7 @@ type MainViewModel(runtime: AppRuntime option) as this =
 
     // ---- diagnostics
     member _.SelfTestStatus
-        with get () = selfTestStatus
-        and set v = this.SetProperty(&selfTestStatus, v) |> ignore
+        with get () = selfTestStatus.Value
+        and set v = selfTestStatus.Value <- v
 
     member _.RunSelfTestCommand = selfTestCommand

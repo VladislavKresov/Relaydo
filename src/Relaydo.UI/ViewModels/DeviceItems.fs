@@ -1,5 +1,6 @@
 namespace Relaydo.ViewModels
 
+open Relaydo
 open System
 open System.Threading.Tasks
 open CommunityToolkit.Mvvm.Input
@@ -11,6 +12,8 @@ type PeerItemViewModel(deviceId: string, ping: string -> Task, remove: string ->
 
     let mutable name = ""
     let mutable platform = ""
+    let mutable os = ""
+    let mutable pingTime: TimeSpan option = None
     let mutable status = Offline
     let mutable detail = ""
     let mutable pingText = ""
@@ -31,13 +34,24 @@ type PeerItemViewModel(deviceId: string, ping: string -> Task, remove: string ->
         with get () = platform
         and set v = this.SetProperty(&platform, v) |> ignore
 
+    member _.DeviceOs
+        with get () = os
+        and set v = this.SetProperty(&os, v) |> ignore
+
     member _.Detail
         with get () = detail
         and set v = this.SetProperty(&detail, v) |> ignore
 
     member _.PingText
-        with get () = pingText
-        and set v = this.SetProperty(&pingText, v) |> ignore
+        with get () = pingTime |> Option.map Format.milliseconds |> Option.defaultValue (LocalText.error pingText)
+        and set v =
+            pingTime <- None
+            pingText <- v
+            this.Notify(nameof this.PingText)
+
+    member internal _.SetPing(elapsed: TimeSpan) =
+        pingTime <- Some elapsed
+        this.Notify(nameof this.PingText)
 
     member _.Status
         with get () = status
@@ -52,10 +66,10 @@ type PeerItemViewModel(deviceId: string, ping: string -> Task, remove: string ->
 
     member _.StatusText =
         match status with
-        | Online -> "в сети"
-        | Connecting -> "подключение…"
-        | Offline -> "не в сети"
-        | Revoked -> "удалило сопряжение"
+        | Online -> (Locale.Text("в сети", "online"))
+        | Connecting -> (Locale.Text("подключение…", "connecting…"))
+        | Offline -> (Locale.Text("не в сети", "offline"))
+        | Revoked -> (Locale.Text("удалило сопряжение", "unpaired"))
 
     /// Unread messages from this device.
     member _.Unread
@@ -80,7 +94,8 @@ type NearbyItemViewModel(device: DiscoveredDevice, choose: DiscoveredDevice -> u
     member _.DeviceId = device.DeviceId
     member _.Name = device.Name
     member _.Platform = device.Platform
+    member _.DeviceOs = device.Platform
     member _.EndPointText = string device.EndPoint
     member _.PairingOpen = device.PairingOpen
-    member _.Hint = if device.PairingOpen then "ждёт спаривания" else "откройте на нём «Показать код»"
+    member _.Hint = if device.PairingOpen then (Locale.Text("ждёт спаривания", "waiting to pair")) else (Locale.Text("откройте на нём «Показать код»", "choose “Show code” on that device"))
     member _.ChooseCommand = chooseCommand

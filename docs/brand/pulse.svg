@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128" role="img" aria-labelledby="name">
+  <title id="name">Relaydo · Маршрут</title>
+  <defs>
+    <linearGradient id="pulse" x1="0" x2="78%" y1="0" y2="100%">
+      <stop stop-color="#367DFF"/>
+      <stop offset="1" stop-color="#163CE8"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="32" fill="url(#pulse)"/>
+  <path fill="none" stroke="#95D9FF" stroke-width="15" stroke-linecap="round" stroke-linejoin="round" d="M33 95 L62 66"/>
+  <path fill="#95D9FF" fill-rule="evenodd" d="M20 95a13 13 0 1 1 26 0a13 13 0 1 1 -26 0Z"/>
+  <path fill="none" stroke="#FFFFFF" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" d="M32 33 H76 A17 17 0 0 1 76 67 H61 L96 95"/>
+  <path fill="#FFFFFF" fill-rule="evenodd" d="M19 33a13 13 0 1 1 26 0a13 13 0 1 1 -26 0Z"/>
+  <path fill="#FFFFFF" fill-rule="evenodd" d="M83 95a13 13 0 1 1 26 0a13 13 0 1 1 -26 0Z"/>
+</svg>

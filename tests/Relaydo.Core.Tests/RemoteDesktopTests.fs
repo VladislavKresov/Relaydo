@@ -8,6 +8,8 @@ open Relaydo.Core
 open Relaydo.Protocol
 open Relaydo.Core.Tests.TestNodes
 
+let private idr n = [|0uy;0uy;0uy;1uy;103uy;8uy;0uy;0uy;1uy;104uy;9uy;0uy;0uy;1uy;101uy;n|]
+
 let private timeout = TimeSpan.FromSeconds 8.
 let private grant (host: TestNode) (viewer: TestNode) =
     host.Node.SetPermissions(viewer.Id, Permission.defaults ||| Permission.RemoteView)
@@ -257,7 +259,7 @@ let ``decoder rejection falls back to JPEG without renewing consent`` () =
             { new IDesktopEncoder with
                 member _.Width = 640
                 member _.Height = 480
-                member _.Capture() = [|1uy|]
+                member _.Capture() = idr 1uy
                 member _.Dispose() = closed.TrySetResult() |> ignore })
         viewing.SetDecoder(fun _ _ ->
             attempts <- attempts + 1
@@ -345,11 +347,11 @@ let ``only negotiated viewers receive full HD and older hosts keep their capture
                 { new IDesktopEncoder with
                     member _.Width = 1920
                     member _.Height = 1080
-                    member _.Capture() = [|42uy|]
+                    member _.Capture() = idr 42uy
                     member _.Dispose() = disposed <- true }), (fun () -> failwith "expected hardware"))
         viewing.SetDecoder(fun w h ->
             { new IDesktopDecoder with
-                member _.Decode bytes = Array.create (w*h*4) bytes[0]
+                member _.Decode bytes = Array.create (w*h*4) (Array.last bytes)
                 member _.Dispose() = () })
         sharing.EnableSharing((fun s -> consent <- s.FullHD; s.Approve() |> ignore),fun () -> [|7uy|])
         do! host.StartAsync()
@@ -583,4 +585,203 @@ let ``explicit actions request only their scope and continue immediately on appr
         Assert.Equal(granted,flags())
         do! sharing.StopAsync()
         do! viewing.StopAsync()
+    }
+
+let private frameBytes = function
+    | FrameRead.Ready data -> data
+    | _ -> failwith "Expected an access unit"
+
+let private pendingFrame = function
+    | FrameRead.Pending delay -> Assert.True(delay > TimeSpan.Zero)
+    | _ -> failwith "Expected wait without a duplicate frame"
+
+[<Fact>]
+let ``eight viewers share a single encode, start on a fresh IDR and recover independently`` () =
+    let hub = DesktopStreams()
+    let readers = Array.init 8 (fun _ -> FrameCursor())
+    let mutable opens, calls, requests, closes = 0,0,0,0
+    let mutable force = false
+    let factory = Func<IDesktopEncoder>(fun () ->
+        opens <- opens + 1
+        { new IDesktopEncoder with
+            member _.Width = 640
+            member _.Height = 480
+            member _.Capture() =
+                calls <- calls + 1
+                if calls = 1 then idr 1uy
+                elif force then
+                    force <- false
+                    [|0uy;0uy;1uy;101uy;byte calls|] // Driver omits SPS and PPS on later keyframes.
+                else [|0uy;0uy;1uy;65uy;byte calls|]
+            member _.Dispose() = closes <- closes + 1
+          interface IDesktopKeyFrames with
+            member _.RequestKeyFrame() = requests <- requests + 1; force <- true })
+    let step = Diagnostics.Stopwatch.Frequency / 50L
+    let read viewer tick = hub.Read(readers[viewer],2uy,true,Some factory,(fun () -> failwith "unexpected JPEG"),int64 tick * step)
+    let initial = read 0 0 |> frameBytes
+    for i in 1..7 do read i 0 |> pendingFrame
+    Assert.Equal(1,calls)
+    // The existing reader always drives capture. Joiners must request a keyframe
+    // even if they never happen to be first on a capture tick.
+    let fresh = read 0 1 |> frameBytes
+    Assert.NotSame(initial,fresh)
+    Assert.Equal(2uy,Array.last fresh)
+    Assert.Equal<byte[]>(idr 2uy,fresh[5..])
+    for i in 1..7 do Assert.Same(fresh,read i 1 |> frameBytes)
+    Assert.Equal(1,requests)
+    for tick in 2..40 do
+        let single = read 0 tick |> frameBytes
+        for viewer in 1..6 do Assert.Same(single,read viewer tick |> frameBytes)
+    Assert.Equal(41,calls)
+    let recovered = read 7 41 |> frameBytes
+    Assert.Equal(101uy,recovered[recovered.Length-2])
+    Assert.Same(recovered,read 0 41 |> frameBytes)
+    Assert.Equal((1,42,2),(opens,calls,requests))
+    for i in 0..6 do hub.Remove readers[i]
+    Assert.Equal(0,closes)
+    hub.Remove readers[7]
+    Assert.Equal(1,closes)
+
+[<Fact>]
+let ``different resolutions and a JPEG decoder fallback have separate bounded lifetimes`` () =
+    let hub = DesktopStreams()
+    let a,b,c = FrameCursor(),FrameCursor(),FrameCursor()
+    let mutable opens, closes, jpgs = 0,0,0
+    let factory = Func<IDesktopEncoder>(fun () ->
+        opens <- opens + 1
+        { new IDesktopEncoder with
+            member _.Width = 640
+            member _.Height = 480
+            member _.Capture() = idr 42uy
+            member _.Dispose() = closes <- closes + 1 })
+    let jpeg () = jpgs <- jpgs+1; [|byte jpgs|]
+    let read who profile video tick = hub.Read(who,profile,video,Some factory,jpeg,int64 tick * Diagnostics.Stopwatch.Frequency / 10L)
+    read a 1uy true 0 |> frameBytes |> ignore
+    read b 1uy true 0 |> pendingFrame
+    let shared = read a 1uy true 1 |> frameBytes
+    Assert.Same(shared, read b 1uy true 1 |> frameBytes)
+    read c 2uy true 1 |> frameBytes |> ignore
+    Assert.Equal(2, opens)
+    read b 1uy false 2 |> frameBytes |> ignore
+    Assert.Equal(0,closes)
+    read c 1uy false 2 |> pendingFrame
+    Assert.Equal(1,closes)
+    let jpg = read c 1uy false 3 |> frameBytes
+    Assert.Same(jpg,read b 1uy false 3 |> frameBytes)
+    Assert.Equal(2,jpgs)
+    Assert.Equal(1uy,Array.head (read a 1uy true 3 |> frameBytes))
+    hub.Remove a
+    hub.Remove b
+    hub.Remove c
+    Assert.Equal(2,closes)
+
+[<Fact>]
+let ``a driver ignoring sync requests only downgrades the viewer awaiting an IDR`` () =
+    let hub = DesktopStreams()
+    let a,b = FrameCursor(),FrameCursor()
+    let mutable first = true
+    let factory = Func<IDesktopEncoder>(fun () ->
+        { new IDesktopEncoder with
+            member _.Width = 640
+            member _.Height = 480
+            member _.Capture() =
+                if first then first <- false; idr 1uy else [|0uy;0uy;1uy;65uy;5uy|]
+            member _.Dispose() = () })
+    let read who time = hub.Read(who,2uy,true,Some factory,(fun () -> [|7uy|]),time*Diagnostics.Stopwatch.Frequency)
+    read a 0L |> frameBytes |> ignore
+    read b 1L |> pendingFrame
+    let fallback = read b 4L |> frameBytes
+    Assert.Equal<byte[]>([|0uy;7uy|],fallback)
+    Assert.Equal(1uy,Array.head (read a 4L |> frameBytes))
+    hub.Remove a
+    hub.Remove b
+
+[<Fact>]
+let ``delivery reduces the rate on TCP queueing without increasing the window`` () =
+    let flow = DeliveryPolicy()
+    Assert.Equal(3,flow.Window -1)
+    Assert.Equal(8,flow.Window 128)
+    Assert.Equal(5,flow.Window 50)
+    Assert.Equal(2,flow.Window 2)
+    for i in 1L..5L do
+        Assert.Equal(2,flow.Window 130)
+        flow.Observe(1200L*i,130)
+    Assert.Equal(3uy,flow.Reduction)
+    flow.Observe(7200L,5)
+    flow.Observe(8400L,4)
+    Assert.Equal(3uy,flow.Reduction)
+    flow.Observe(9600L,3)
+    Assert.Equal(2uy,flow.Reduction)
+    let quality = QualityPolicy()
+    for i in 1L..20L do
+        quality.Idle(i*500L)
+        quality.Sample(i*500L+50L,false)
+    Assert.Equal(1uy,quality.Select DesktopQuality.Auto)
+
+[<Fact>]
+let ``a sustained idle screen restores text clarity without overriding manual quality`` () =
+    let policy = QualityPolicy()
+    policy.Sample(1500L,false)
+    policy.Sample(3000L,false)
+    Assert.Equal(2uy,policy.Select DesktopQuality.Auto)
+    policy.Idle 3300L
+    policy.Idle 7000L
+    Assert.Equal(2uy,policy.Select DesktopQuality.Auto)
+    for t in 1L..8L do
+        policy.Sample(7000L+t*500L-150L,false)
+        policy.Idle(7000L+t*500L)
+    Assert.Equal(1uy,policy.Select DesktopQuality.Auto)
+    Assert.Equal(3uy,policy.Select DesktopQuality.Economy)
+
+[<Fact>]
+let ``no legacy idle ticks or shared bitrate reduction due to a single slow viewer`` () =
+    let hub = DesktopStreams()
+    let a,b = FrameCursor(),FrameCursor()
+    let settings = ResizeArray<int*bool>()
+    let mutable active = true
+    let factory = Func<IDesktopEncoder>(fun () ->
+        { new IDesktopEncoder with
+            member _.Width = 640
+            member _.Height = 480
+            member _.Capture() = if active then idr 1uy else [||]
+            member _.Dispose() = ()
+          interface IDesktopRateControl with
+            member _.ConfigureStream(rate,idle) = settings.Add(rate,idle) })
+    let read who ms = hub.Read(who,2uy,true,Some factory,(fun () -> failwith "No JPEG"),ms*Diagnostics.Stopwatch.Frequency/1000L)
+    a.Feedback <- ValueSome 3uy
+    read a 0L |> frameBytes |> ignore
+    Assert.Equal((35,true),settings[0])
+    active <- false
+    Assert.Equal<byte[]>([|2uy;0uy|],read a 200L |> frameBytes)
+    active <- true
+    read b 250L |> frameBytes |> ignore
+    Assert.Equal((100,false),settings[1])
+    active <- false
+    read b 450L |> pendingFrame
+    active <- true
+    b.Feedback <- ValueSome 0uy
+    read b 500L |> frameBytes |> ignore
+    Assert.Equal((100,true),settings[2])
+    read b 1700L |> frameBytes |> ignore
+    Assert.Equal(3,settings.Count)
+    hub.Remove b
+    for i in 0L..3L do read a (1900L+i*50L) |> frameBytes |> ignore
+    Assert.Equal((35,true),settings[3])
+    hub.Remove a
+
+[<Fact>]
+let ``only negotiated frame requests can use the extended window`` () =
+    task {
+        let w = FrameWindow()
+        let ended = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        let enter n limit = w.Enter(n,ended.Task,limit) :> Task
+        let! _ = Assert.ThrowsAsync<InvalidOperationException>(fun () -> enter 3 3)
+        let! _ = Assert.ThrowsAsync<InvalidOperationException>(fun () -> enter 8 8)
+        let last = enter 7 8
+        Assert.False(last.IsCompleted)
+        for i in 0..6 do
+            do! enter i 8
+            w.Advance()
+        do! last.WaitAsync(timeout)
+        w.Advance()
     }

@@ -25,7 +25,9 @@ type App() =
 
     static member val ConfigureDesktopWindow: Action<MainWindow> | null = null with get, set
 
-    override this.Initialize() = AvaloniaXamlLoader.Load(this)
+    override this.Initialize() =
+        AvaloniaXamlLoader.Load(this)
+        Locale.Initialize(this)
 
     override this.OnFrameworkInitializationCompleted() =
         match this.ApplicationLifetime with

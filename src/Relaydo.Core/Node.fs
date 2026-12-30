@@ -98,6 +98,9 @@ module RejectReasons =
     [<Literal>]
     let Self = "relaydo:self"
 
+// The direct peer that negotiated the room is known locally on both ends.
+type private RelayRoute = { Room: RelayRoom; RelayId: string }
+
 type RelayedDevice =
     { DeviceId: string
       PublicKey: byte[]
@@ -126,6 +129,9 @@ type internal OfferState =
       Link: string
       ExpiresAt: DateTimeOffset
       mutable FailedAttempts: int }
+
+[<RequireQualifiedAccess>]
+type private ActivityMode = Foreground | Standby | Connected
 
 type internal Backoff = { NextAttempt: DateTimeOffset; Delay: TimeSpan }
 
@@ -162,6 +168,7 @@ type Node
     let mutable technicalName = deviceName ()
     let mutable nextSessionId = 0L
     let mutable started = false
+    let mutable activity = ActivityMode.Foreground
     let mutable disposed = 0
 
     /// Ready sessions, one per device.
@@ -190,7 +197,7 @@ type Node
     let backoff = Dictionary<string, Backoff>()
     let discovered = Dictionary<string, DiscoveredDevice>()
     let handlers = ConcurrentDictionary<string, struct (Permission * RpcHandler)>()
-    let channelHandlers = ConcurrentDictionary<byte, Session -> byte[] -> unit>()
+    let channelHandlers = ConcurrentDictionary<byte, Session -> ReadOnlyMemory<byte> -> unit>()
     let capabilities = ConcurrentDictionary<string, unit>()
 
     let fire (e: Event<'T>) (value: 'T) =
@@ -487,9 +494,10 @@ type Node
             | true, current -> obj.ReferenceEquals(current, s)
             | _ -> false)
 
-    let handleData (s: Session) (channel: byte) (data: byte[]) =
+    // NetSync lends this buffer until MessageReceived returns. Decode synchronously.
+    let handleData (s: Session) (channel: byte) (data: ReadOnlyMemory<byte>) =
         if channel = Channels.Control then
-            match Message.decode (ReadOnlyMemory data) with
+            match Message.decode data with
             | Malformed reason ->
                 log.LogWarning("{Session}: malformed message ({Reason}); closing", s, reason)
                 s.Close()
@@ -522,10 +530,11 @@ type Node
 
     let serverLink (conn: NetConnection) =
         { new ILink with
-            member _.Send(channel, data) = conn.SendAsync(channel, ReadOnlyMemory data).AsTask()
+            member _.Send(channel, data) = conn.SendAsync(channel, data).AsTask()
             member _.Close() = observe (conn.DisconnectAsync()) "Disconnect"
             member _.RemoteEndPoint = conn.GetEndPoint TransportType.Tcp
             member _.PingMs = conn.PingMs
+            member _.TcpPingMs = conn.GetPing TransportType.Tcp
             member _.IsDegraded = conn.IsDegraded }
 
     let tryConsumeOffer (matches: OfferState -> bool) =
@@ -589,10 +598,10 @@ type Node
                     | Error reason -> ConnectionDecision.Reject reason
         ValueTask<ConnectionDecision>(decision)
 
-    let onConnectionOpened relayed (conn: NetConnection) =
+    let onConnectionOpened relayId (conn: NetConnection) =
         match conn.Tag with
         | :? InboundTag as tag ->
-            let s = Session(Interlocked.Increment(&nextSessionId), Inbound, tag.Hello.PublicKey, serverLink conn, relayed)
+            let s = Session(Interlocked.Increment(&nextSessionId), Inbound, tag.Hello.PublicKey, serverLink conn, relayId)
             lock gate (fun () ->
                 inbound[conn] <- s
                 if tag.Pairing then pendingPairing.Add s.Id |> ignore)
@@ -600,7 +609,7 @@ type Node
             changed ()
         | _ -> observe (conn.DisconnectAsync()) "Disconnect"
 
-    let onServerData (conn: NetConnection) (channel: byte) (data: byte[]) =
+    let onServerData (conn: NetConnection) (channel: byte) (data: ReadOnlyMemory<byte>) =
         match lock gate (fun () -> match inbound.TryGetValue conn with | true, s -> Some s | _ -> None) with
         | Some s -> handleData s channel data
         | None -> ()
@@ -617,20 +626,21 @@ type Node
             log.LogDebug("{Session} closed by the transport: {Reason}", session, reason)
             onSessionClosed session)
 
-    let configureRoom (config: NetConfig) (room: RelayRoom) =
+    let configureRoom (config: NetConfig) (route: RelayRoute) =
+        let room = route.Room
         config.Logger <- NullNetLogger.Instance
         config.TransportFactories[TransportType.Tcp] <- room.Tcp
         config.TransportFactories[TransportType.Udp] <- room.Udp
 
-    let createServer (relayedRoom: RelayRoom option) (approver: ConnectionRequest -> ValueTask<ConnectionDecision>) =
+    let createServer (relayedRoom: RelayRoute option) (approver: ConnectionRequest -> ValueTask<ConnectionDecision>) =
         let config = baseConfig ()
         config.Encryption <- EncryptionConfig(Mode = KeyExchangeMode.Ecdh, ServerIdentity = identity.NetIdentity)
         relayedRoom |> Option.iter (configureRoom config)
         let server = new NetServer(config)
         server.ConnectionApprover <- ConnectionApprover approver
-        server.add_ConnectionOpened (onConnectionOpened relayedRoom.IsSome)
+        server.add_ConnectionOpened (onConnectionOpened (relayedRoom |> Option.map _.RelayId))
         server.add_ConnectionClosed (fun conn reason -> onConnectionClosed conn reason)
-        server.add_DataReceived (fun conn channel data -> onServerData conn channel data)
+        server.add_MessageReceived (fun conn channel data -> onServerData conn channel data)
         server
 
     let directEndPoint (s: Session) =
@@ -771,7 +781,7 @@ type Node
                         ValueTask<ConnectionDecision>(ConnectionDecision.Reject "relaydo:room-in-use")
                 | _ -> ValueTask<ConnectionDecision>(ConnectionDecision.Reject "relaydo:relay-identity")
             let room = RelayRoom(secret, RelayEndPoint = endpoint, AccessKey = accessKey, AllowDirect = false)
-            let host = createServer (Some room) approveRelay
+            let host = createServer (Some { Room = room; RelayId = parent.PeerDeviceId }) approveRelay
             // Handshake acceptance and opening are separate; start the idle timer from room creation.
             host.add_ConnectionOpened (fun conn -> accepted.TrySetResult conn |> ignore)
             try
@@ -875,17 +885,18 @@ type Node
             let endpoint = readRelayEndpoint address payload
             let secret = payload[relayPortSize..]
             let room = RelayRoom(Convert.ToHexString secret, AllowDirect = false)
-            return endpoint, room, secret
+            return endpoint, { Room = room; RelayId = relay.PeerDeviceId }, secret
         }
 
     // ---------------------------------------------------------------- client side
 
     let clientLink (client: NetClient) (endpoint: IPEndPoint) =
         { new ILink with
-            member _.Send(channel, data) = client.SendAsync(channel, ReadOnlyMemory data).AsTask()
+            member _.Send(channel, data) = client.SendAsync(channel, data).AsTask()
             member _.Close() = Task.Run(fun () -> client.Disconnect()) |> ignore
             member _.RemoteEndPoint = endpoint
-            member _.PingMs = client.Statistics.PingMs
+            member _.PingMs = client.PingMs
+            member _.TcpPingMs = client.GetPing TransportType.Tcp
             member _.IsDegraded = client.IsDegraded }
 
     /// Opens a NetSync connection and sends our Info. The session becomes ready when the server's Info arrives.
@@ -894,7 +905,7 @@ type Node
         (auth: PeerAuth)
         (pinned: byte[] option)
         (pairingWaiter: TaskCompletionSource<byte[]> option)
-        (room: RelayRoom option)
+        (room: RelayRoute option)
         : Task<Session> =
         task {
             let config = baseConfig ()
@@ -903,7 +914,7 @@ type Node
             pinned |> Option.iter config.Encryption.TrustedServerKeys.Add
             let client = new NetClient(config)
             let mutable session: Session option = None
-            client.add_DataReceived (fun channel data ->
+            client.add_MessageReceived (fun channel data ->
                 match session with
                 | Some s -> handleData s channel data
                 | None -> ())
@@ -925,7 +936,7 @@ type Node
                 | _ ->
                     client.Dispose()
                     raise (PairingFailedException "Устройство не предъявило ключ")
-            let s = Session(Interlocked.Increment(&nextSessionId), Outbound, peerKey, clientLink client endpoint, room.IsSome)
+            let s = Session(Interlocked.Increment(&nextSessionId), Outbound, peerKey, clientLink client endpoint, room |> Option.map _.RelayId)
             clients[s.Id] <- client
             pairingWaiter |> Option.iter (fun w -> pairingWaiters[s.Id] <- w)
             session <- Some s
@@ -1008,7 +1019,7 @@ type Node
         let now = DateTimeOffset.Now
         let due =
             lock gate (fun () ->
-                peers.All
+                (if activity = ActivityMode.Standby then [] else peers.All)
                 |> List.filter (fun p ->
                     not p.RevokedByPeer
                     && not (sessions.ContainsKey p.DeviceId)
@@ -1071,7 +1082,13 @@ type Node
         task {
             while not cts.IsCancellationRequested do
                 try
-                    let! _ = wake.WaitAsync(options.ReconnectInterval, cts.Token)
+                    let interval =
+                        lock gate (fun () ->
+                            match activity with
+                            | ActivityMode.Foreground -> options.ReconnectInterval
+                            | ActivityMode.Connected -> max options.ReconnectInterval (TimeSpan.FromSeconds 30.)
+                            | ActivityMode.Standby -> Timeout.InfiniteTimeSpan)
+                    let! _ = wake.WaitAsync(interval, cts.Token)
                     expireStale ()
                     startDueConnects ()
                 with
@@ -1092,17 +1109,19 @@ type Node
                   LastSeen = DateTimeOffset.Now }
             let isChanged =
                 lock gate (fun () ->
-                    let isChanged =
-                        match discovered.TryGetValue device.DeviceId with
-                        | true, old ->
-                            not (old.EndPoint.Equals device.EndPoint)
-                            || old.Name <> device.Name
-                            || old.PairingOpen <> device.PairingOpen
-                        | _ -> true
-                    discovered[device.DeviceId] <- device
-                    // News about a paired device: retry it now instead of waiting out the backoff.
-                    if isChanged then backoff.Remove device.DeviceId |> ignore
-                    isChanged)
+                    if activity <> ActivityMode.Foreground || disposed <> 0 then false
+                    else
+                        let isChanged =
+                            match discovered.TryGetValue device.DeviceId with
+                            | true, old ->
+                                not (old.EndPoint.Equals device.EndPoint)
+                                || old.Name <> device.Name
+                                || old.PairingOpen <> device.PairingOpen
+                            | _ -> true
+                        discovered[device.DeviceId] <- device
+                        // News about a paired device: retry it now instead of waiting out the backoff.
+                        if isChanged then backoff.Remove device.DeviceId |> ignore
+                        isChanged)
             if isChanged then
                 changed ()
                 wake.Release() |> ignore
@@ -1137,6 +1156,17 @@ type Node
             l.Start()
             listener <- l
         with ex -> log.LogWarning(ex, "LAN discovery is unavailable (port {Port})", options.DiscoveryPort)
+
+    // Only the foreground advertises and scans. Recreate both sockets on resume,
+    // including after a Wi-Fi change. Neither operation touches established sessions.
+    let stopDiscovery () =
+        match broadcaster with
+        | null -> ()
+        | b -> broadcaster <- null; b.Dispose()
+        match listener with
+        | null -> ()
+        | l -> listener <- null; l.Dispose()
+        discovered.Clear()
 
     let ensureStarted () =
         if not started then invalidOp "The node is not started"
@@ -1214,9 +1244,10 @@ type Node
             | None -> failwith "Could not start the Relaydo server"
             log.LogInformation("Listening on port {Port}", listenPort)
 
-            if options.EnableDiscovery then startDiscovery ()
             NetworkChange.add_NetworkAddressChanged networkChangedHandler
-            started <- true
+            lock gate (fun () ->
+                started <- true
+                if options.EnableDiscovery && activity = ActivityMode.Foreground && disposed = 0 then startDiscovery ())
             observe (Task.Run(Func<Task>(maintenanceLoop))) "Node maintenance"
             wake.Release() |> ignore
         }
@@ -1416,7 +1447,7 @@ type Node
                 | None, ex -> return raise (PairingFailedException("Не удалось подключиться к устройству", ex))
         }
 
-    member private _.PairAsync(endpoint: IPEndPoint, auth: PeerAuth, pinned: byte[] option, room: RelayRoom option) : Task<PeerRecord> =
+    member private _.PairAsync(endpoint: IPEndPoint, auth: PeerAuth, pinned: byte[] option, room: RelayRoute option) : Task<PeerRecord> =
         task {
             ensureStarted ()
             let waiter = TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously)
@@ -1503,6 +1534,29 @@ type Node
         lock gate (fun () -> backoff.Remove deviceId |> ignore)
         wake.Release() |> ignore
 
+    /// Pauses LAN discovery on mobile. Without a user-requested background session
+    /// the node also stops scheduling outgoing retries. Active streams and transfers
+    /// remain connected until their owners close them or the OS suspends networking.
+    member _.SetBackgroundMode(background: bool, keepConnected: bool) =
+        let next =
+            if not background then ActivityMode.Foreground
+            elif keepConnected then ActivityMode.Connected
+            else ActivityMode.Standby
+        let changedMode =
+            lock gate (fun () ->
+                if disposed <> 0 || activity = next then false
+                else
+                    let wasVisible = activity = ActivityMode.Foreground
+                    activity <- next
+                    if wasVisible then stopDiscovery ()
+                    if next = ActivityMode.Foreground then
+                        backoff.Clear()
+                        if started && options.EnableDiscovery then startDiscovery ()
+                    true)
+        if changedMode then
+            wake.Release() |> ignore
+            changed ()
+
     /// Retries every offline paired device now.
     member _.ReconnectNow() =
         lock gate (fun () -> backoff.Clear())
@@ -1513,11 +1567,15 @@ type Node
     member _.RegisterRpc(methodName: string, permission: Permission, handler: RpcHandler) =
         handlers[methodName] <- struct (permission, handler)
 
-    /// Receives frames of a non-control channel from ready sessions of paired devices.
-    /// The handler runs on the network thread; blocking it slows the sender down (its window fills).
-    member internal _.RegisterChannel(channel: byte, handler: Session -> byte[] -> unit) =
+    /// Runs on the network thread for ready, paired sessions. The buffer belongs to
+    /// NetSync. Copy any bytes needed after the synchronous callback returns.
+    member internal _.RegisterMemoryChannel(channel: byte, handler: Session -> ReadOnlyMemory<byte> -> unit) =
         if channel = Channels.Control then invalidArg (nameof channel) "The control channel belongs to the node"
         channelHandlers[channel] <- handler
+
+    /// As above, but with an owned array that can outlive the network callback.
+    member internal this.RegisterChannel(channel: byte, handler: Session -> byte[] -> unit) =
+        this.RegisterMemoryChannel(channel, fun session data -> handler session (data.ToArray()))
 
     /// Adds a feature flag to the Info this device sends ("chat/1", "files/1").
     member _.AddCapability(capability: string) = capabilities[capability] <- ()
@@ -1543,12 +1601,7 @@ type Node
                 if Interlocked.Exchange(&disposed, 1) = 0 then
                     NetworkChange.remove_NetworkAddressChanged networkChangedHandler
                     cts.Cancel()
-                    match broadcaster with
-                    | null -> ()
-                    | b -> b.Dispose()
-                    match listener with
-                    | null -> ()
-                    | l -> l.Dispose()
+                    lock gate stopDiscovery
                     let all = lock gate (fun () -> List.ofSeq inbound.Values @ List.ofSeq sessions.Values)
                     for s in all do
                         s.Close()

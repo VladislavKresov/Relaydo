@@ -1,26 +1,31 @@
 using System;
 using System.Linq;
+using System.Runtime.InteropServices;
 using Android.Media;
 using Android.Views;
 using Relaydo.Core;
 
 namespace Relaydo.Android;
 
-internal sealed class PhoneEncoder : IDesktopEncoder
+internal sealed class PhoneEncoder : IDesktopEncoder, IDesktopKeyFrames, IDesktopRateControl
 {
     private readonly MediaCodec codec;
     private readonly MediaCodec.BufferInfo info = new();
     private readonly Surface? surface;
     private readonly Action<Surface?> connect;
-    private readonly Action check;
+    private readonly Func<long,long> render;
+    private bool idle;
+    private int rate = 100;
+    private long timestamp, submitted;
+    private int Bitrate => Width*Height > 1280*800 ? 12000000 : Width*Height <= 854*480 ? 2100000 : 6000000;
     private byte[] config = [];
     public int Width { get; }
     public int Height { get; }
 
-    internal PhoneEncoder(int width, int height, Action<Surface?> connect, Action check)
+    internal PhoneEncoder(int width, int height, Action<Surface?> connect, Func<long,long> render)
     {
         if (!OperatingSystem.IsAndroidVersionAtLeast(29)) throw new NotSupportedException();
-        (Width,Height,this.connect,this.check) = (width,height,connect,check);
+        (Width,Height,this.connect,this.render) = (width,height,connect,render);
         using var codecs = new MediaCodecList(MediaCodecListKind.RegularCodecs);
         var hardware = codecs.GetCodecInfos()!.First(c => OperatingSystem.IsAndroidVersionAtLeast(29) && c.IsEncoder && c.IsHardwareAccelerated &&
             c.GetSupportedTypes()!.Contains("video/avc"));
@@ -29,11 +34,12 @@ internal sealed class PhoneEncoder : IDesktopEncoder
         {
             using var format = MediaFormat.CreateVideoFormat("video/avc", width, height);
             format.SetInteger("color-format", 0x7f000789); // COLOR_FormatSurface
-            format.SetInteger("bitrate", width*height > 1280*800 ? 12000000 : width*height <= 854*480 ? 2100000 : 6000000);
+            format.SetInteger("bitrate", Bitrate);
             format.SetInteger("frame-rate", 60);
             format.SetInteger("i-frame-interval", 1);
             format.SetInteger("max-bframes", 0);
-            format.SetLong("repeat-previous-frame-after", 100000);
+            // Direct projection, on devices without EGL, also needs an idle refresh.
+            format.SetLong("repeat-previous-frame-after", 450000);
             codec.Configure(format,null,null,MediaCodecConfigFlags.Encode);
             surface = codec.CreateInputSurface()!;
             codec.Start();
@@ -42,12 +48,35 @@ internal sealed class PhoneEncoder : IDesktopEncoder
         catch { Dispose(); throw; }
     }
 
+    public void ConfigureStream(int ratePercent, bool allowIdle)
+    {
+        idle = allowIdle;
+        int next = Math.Clamp(ratePercent,35,100);
+        if (rate == next) return;
+        using var args = new global::Android.OS.Bundle();
+        args.PutInt(MediaCodec.ParameterKeyVideoBitrate!, Bitrate / 100 * next);
+        codec.SetParameters(args);
+        rate = next;
+    }
+
+    public void RequestKeyFrame()
+    {
+        timestamp = 0;
+        using var args = new global::Android.OS.Bundle();
+        args.PutInt(MediaCodec.ParameterKeyRequestSyncFrame!,0);
+        codec.SetParameters(args);
+    }
+
     public byte[] Capture()
     {
-        check();
+        long now = Environment.TickCount64;
+        long previous = idle && now-submitted < 450 ? timestamp : 0;
+        timestamp = render(previous);
+        bool unchanged = previous != 0 && timestamp == previous;
+        if (!unchanged) submitted = now;
         for (int attempt=0;attempt<4;attempt++)
         {
-            int id = (int)codec.DequeueOutputBuffer(info, 2000);
+            int id = (int)codec.DequeueOutputBuffer(info, unchanged ? 0 : 2000);
             if (id == -1) return [];
             if (id < 0) continue;
             try
@@ -131,33 +160,28 @@ internal sealed class PhoneDecoder : IDesktopDecoder
             if (image.Width < width || image.Height < height || image.Width > ((width+15)&~15) ||
                 image.Height > ((height+15)&~15) || p.Length != 3 || crop?.Left > 0 || crop?.Top > 0)
                 throw new InvalidOperationException($"Unexpected layout {image.Width}x{image.Height}, {p.Length} planes");
-            for (int i=0;i<3;i++)
+            Yuv420.Plane Read(int i)
             {
-                using var buf = p[i].Buffer!;
+                using var plane = p[i];
+                using var buf = plane.Buffer!;
                 int size = buf.Remaining();
-                if (size > 4*1024*1024) throw new InvalidOperationException();
+                if (size < 1 || size > 4*1024*1024) throw new InvalidOperationException("Invalid plane size");
                 if (planes[i].Length != size) planes[i] = new byte[size];
-                buf.Get(planes[i]);
-            }
-            int sy = p[0].RowStride, su = p[1].RowStride, sv = p[2].RowStride;
-            int py = p[0].PixelStride, pu = p[1].PixelStride, pv = p[2].PixelStride;
-            static byte Clip(int n) => (byte)Math.Clamp(n>>8,0,255);
-            System.Threading.Tasks.Parallel.For(0, 4, band =>
-            {
-                int first = band*height/4, end = (band+1)*height/4;
-                int pos = 4*first*width;
-                var (luma,cb,cr) = (planes[0],planes[1],planes[2]);
-                for (int y=first;y<end;y++)
-                for (int x=0;x<width;x++)
+                var data = planes[i];
+                // Direct buffers belong to the codec. Copy only their accessible range,
+                // while the image is alive, without an intermediate Java byte array.
+                var address = buf.IsDirect ? buf.GetDirectBufferAddress() : IntPtr.Zero;
+                if (address != IntPtr.Zero)
                 {
-                    int c=298*(luma[y*sy+x*py]-16)+128;
-                    int u=cb[y/2*su+x/2*pu]-128, v=cr[y/2*sv+x/2*pv]-128;
-                    pixels[pos++] = Clip(c+516*u);
-                    pixels[pos++] = Clip(c-100*u-208*v);
-                    pixels[pos++] = Clip(c+409*v);
-                    pixels[pos++] = 255;
+                    int start = buf.Position();
+                    if (start < 0 || start > buf.Capacity()-size) throw new InvalidOperationException("Invalid plane bounds");
+                    Marshal.Copy(address + start,data,0,size);
+                    GC.KeepAlive(buf);
                 }
-            });
+                else buf.Get(data);
+                return new Yuv420.Plane(data,plane.RowStride,plane.PixelStride);
+            }
+            Yuv420.Convert(width,height,Read(0),Read(1),Read(2),pixels);
             return pixels;
         }
         finally { codec.ReleaseOutputBuffer(id,false); }

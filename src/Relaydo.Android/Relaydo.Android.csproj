@@ -6,7 +6,7 @@
     <SupportedOSPlatformVersion>26</SupportedOSPlatformVersion>
     <ApplicationId>com.relaydo.app</ApplicationId>
     <ApplicationTitle>Relaydo</ApplicationTitle>
-    <ApplicationVersion>11</ApplicationVersion>
+    <ApplicationVersion>16</ApplicationVersion>
     <ApplicationDisplayVersion>$(Version)</ApplicationDisplayVersion>
     <RuntimeIdentifiers Condition="'$(RuntimeIdentifier)' == ''">android-arm64;android-x64</RuntimeIdentifiers>
     <EmbedAssembliesIntoApk>true</EmbedAssembliesIntoApk>
@@ -17,6 +17,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <AndroidResource Remove="Resources\drawable*\avalonia_anim.xml" />
     <AndroidResource Include="Icon.png">
       <Link>Resources\drawable\icon.png</Link>
     </AndroidResource>
@@ -27,7 +28,7 @@
     <PackageReference Include="Xamarin.AndroidX.Core.SplashScreen" />
   </ItemGroup>
 
-  <!-- NetSync rc.9 computes GMAC using empty input, which aborts in the .NET 10
+  <!-- NetSync rc.10 computes GMAC using empty input, which aborts in the .NET 10
        Android native cipher. Its portable build negotiates AES-CBC + HMAC-SHA256. -->
   <ItemGroup Condition="'$(NetSyncProject)' == ''">
     <PackageReference Include="NetSync" GeneratePathProperty="true" ExcludeAssets="compile;runtime" />

@@ -1,5 +1,6 @@
 namespace Relaydo.Views
 
+open Relaydo
 open System
 open System.Net.Http
 open System.Reflection
@@ -21,11 +22,16 @@ module internal AndroidUpdatePage =
         let message text = TextBlock(Text = text, TextWrapping = TextWrapping.Wrap)
         let settings = runtime.Settings
         let enabled = settings.GetBool(SettingKeys.AndroidPrereleases, version.Contains('-'))
-        let prereleases = CheckBox(Content = "Получать предрелизы", IsChecked = Nullable enabled)
-        let check = Button(Content = "Проверить обновления")
-        let download = Button(Content = "Скачать APK", IsVisible = false)
-        download.Classes.Add "accent"
-        let status = message "Проверка версий Android на GitHub"
+        let prereleases = CheckBox(IsChecked = Nullable enabled)
+        let check = Button()
+        let download = Button(IsVisible = false)
+        download.Classes.Add "primary"
+        let status = message ""
+        let mutable renderStatus = fun () -> (Locale.Text("Проверка версий Android на GitHub", "Check GitHub for Android releases."))
+        let show render =
+            renderStatus <- render
+            status.Text <- renderStatus ()
+        let fail (text: string) = show (fun () -> LocalText.error text)
         let mutable update: AndroidUpdate option = None
         let reset () =
             update <- None
@@ -35,21 +41,23 @@ module internal AndroidUpdatePage =
             task {
                 reset ()
                 prereleases.IsEnabled <- false
-                status.Text <- "Проверяю GitHub…"
+                show (fun () -> (Locale.Text("Проверяю GitHub…", "Checking GitHub…")))
                 try
                     try
                         use timeout = new CancellationTokenSource(TimeSpan.FromSeconds 25.)
                         let! result = AndroidUpdates.checkAsync http version (prereleases.IsChecked.GetValueOrDefault()) timeout.Token
                         update <- result
                         match result with
-                        | None -> status.Text <- "Для выбранного канала новых версий нет."
+                        | None -> show (fun () -> (Locale.Text("Для выбранного канала новых версий нет.", "You’re up to date on this channel.")))
                         | Some release ->
-                            status.Text <- $"Доступна версия {release.Version} · {Format.bytes release.Size}"
+                            show (fun () -> (Locale.Text($"Доступна версия {release.Version} · {Format.bytes release.Size}", $"Version {release.Version} available · {Format.bytes release.Size}")))
                             download.IsVisible <- true
                     with
-                    | :? OperationCanceledException -> status.Text <- "GitHub не ответил вовремя. Повторите проверку."
-                    | :? HttpRequestException as ex -> status.Text <- $"Не удалось проверить GitHub. {ex.Message}"
-                    | ex -> status.Text <- ex.Message
+                    | :? OperationCanceledException -> show (fun () -> (Locale.Text("GitHub не ответил вовремя. Повторите проверку.", "GitHub took too long to respond. Try again.")))
+                    | :? HttpRequestException as ex ->
+                        let error = ex.Message
+                        show (fun () -> (Locale.Text($"Не удалось проверить GitHub. {error}", $"Could not check GitHub. {error}")))
+                    | ex -> fail ex.Message
                 finally prereleases.IsEnabled <- true
             }
 
@@ -57,8 +65,8 @@ module internal AndroidUpdatePage =
             reset ()
             try
                 settings.SetBool(SettingKeys.AndroidPrereleases, prereleases.IsChecked.GetValueOrDefault())
-                status.Text <- "Канал изменён. Проверьте обновления."
-            with ex -> status.Text <- ex.Message)
+                show (fun () -> (Locale.Text("Канал изменён. Проверьте обновления.", "Channel changed. Check for updates.")))
+            with ex -> fail ex.Message)
         check.Command <- AsyncRelayCommand(fun () -> checkNow ())
         download.Command <- AsyncRelayCommand(fun () ->
             task {
@@ -66,20 +74,34 @@ module internal AndroidUpdatePage =
                     match update, TopLevel.GetTopLevel download with
                     | Some release, NonNull top ->
                         let! opened = top.Launcher.LaunchUriAsync release.Download
-                        if not opened then status.Text <- "Не удалось запустить браузер."
+                        if not opened then show (fun () -> (Locale.Text("Не удалось запустить браузер.", "Could not open the browser.")))
                     | _ -> ()
-                with ex -> status.Text <- ex.Message
+                with ex -> fail ex.Message
             } :> Task)
-        let body = StackPanel(Spacing = 14., Margin = Thickness 16.)
+        let body = StackPanel(Spacing = 10.)
         let title = message $"Relaydo {version}"
         title.FontWeight <- FontWeight.SemiBold
-        title.FontSize <- 21.
+        title.FontSize <- 17.
         body.Children.Add title
         body.Children.Add prereleases
         body.Children.Add check
         body.Children.Add status
         body.Children.Add download
-        let hint = message "Скачивание откроется в браузере. Для обновления откройте загруженный APK и подтвердите установку в Android."
+        let hint = message ""
         hint.Opacity <- 0.7
         body.Children.Add hint
-        TabItem(Header = "Обновления", Content = ScrollViewer(Content = body))
+        let refresh () =
+            prereleases.Content <- (Locale.Text("Получать предрелизы", "Include prereleases"))
+            check.Content <- (Locale.Text("Проверить обновления", "Check for updates"))
+            download.Content <- (Locale.Text("Скачать APK", "Download APK"))
+            hint.Text <- (Locale.Text("Скачивание откроется в браузере. Для обновления откройте загруженный APK и подтвердите установку в Android.", "The download opens in your browser. Open the downloaded APK and confirm installation in Android."))
+            status.Text <- renderStatus ()
+        refresh ()
+        let mutable subscription: IDisposable option = None
+        body.AttachedToVisualTree.Add(fun _ ->
+            refresh ()
+            if subscription.IsNone then subscription <- Some(Locale.Changed.Subscribe refresh))
+        body.DetachedFromVisualTree.Add(fun _ ->
+            subscription |> Option.iter _.Dispose()
+            subscription <- None)
+        body

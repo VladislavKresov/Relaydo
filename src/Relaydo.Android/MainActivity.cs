@@ -10,7 +10,7 @@ namespace Relaydo.Android;
 [Activity(
     Label = "Relaydo",
     Theme = "@style/MyTheme.NoActionBar",
-    Icon = "@drawable/icon",
+    Icon = "@mipmap/relaydo",
     MainLauncher = true,
     Exported = true,
     LaunchMode = LaunchMode.SingleTask,
@@ -56,6 +56,8 @@ public class MainActivity : AvaloniaMainActivity
     {
         base.OnRequestPermissionsResult(requestCode,permissions,grantResults);
         if (requestCode == 5482) ScreenService.Select(this);
+        else if (requestCode == ConnectedDeviceService.Request)
+            ConnectedDeviceService.PermissionResult(this,grantResults);
     }
 
     protected override void OnStart()
@@ -67,7 +69,7 @@ public class MainActivity : AvaloniaMainActivity
             try { discovery?.Acquire(); }
             catch (Java.Lang.SecurityException) { discovery?.Dispose(); discovery = null; }
         }
-        AppRuntime.Current?.Node.ReconnectNow();
+        ConnectedDeviceService.Started(this);
     }
 
     protected override void OnStop()
@@ -77,6 +79,7 @@ public class MainActivity : AvaloniaMainActivity
         if (discovery?.IsHeld == true) discovery.Release();
         discovery?.Dispose();
         discovery = null;
+        ConnectedDeviceService.Stopped(this);
         base.OnStop();
     }
 }

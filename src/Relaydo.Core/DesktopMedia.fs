@@ -73,6 +73,17 @@ type internal QualityPolicy() =
     let mutable streak = 0
     let mutable since = 0L
     let mutable frames = 0
+    let mutable idleStart = -1L
+    let mutable lastIdle = -1L
+    member _.Idle(now: int64) =
+        // After scrolling, spend the small idle bandwidth budget on crisp text.
+        // A single missed deadline or a viewer-side stall is not a quiet screen.
+        if idleStart < 0L || now - lastIdle > 850L then idleStart <- now
+        lastIdle <- now
+        if now - idleStart >= 3500L then level <- 1
+        frames <- 0
+        since <- now
+        streak <- 0
     member _.Sample(now: int64, jpeg: bool) =
         frames <- frames + 1
         let elapsed = now - since
@@ -90,6 +101,33 @@ type internal QualityPolicy() =
             since <- now
     member _.Select(mode: DesktopQuality) =
         if mode = DesktopQuality.Auto then byte level else byte mode
+
+
+/// The request window covers propagation, not a growing queue. Keep the lowest
+/// TCP RTT seen on this connection. The viewer can only request a lower rate.
+type internal DeliveryPolicy() =
+    let mutable baseline = Int32.MaxValue
+    let mutable since = 0L
+    let mutable reduction = 0
+    let mutable healthy = 0
+    member _.Window(ping: int) =
+        if ping >= 0 then baseline <- min baseline ping
+        if baseline = Int32.MaxValue then 3
+        else min 8 (2 + (min baseline 100 * 60 + 500) / 1000)
+    member _.Reduction = byte reduction
+    member _.Observe(now: int64, ping: int) =
+        if now - since >= 1200L && ping >= 0 && baseline <> Int32.MaxValue then
+            since <- now
+            let extra = ping - baseline
+            if extra >= max 35 (baseline / 2) then
+                reduction <- min 3 (reduction+1)
+                healthy <- 0
+            elif extra <= max 10 (baseline / 6) then
+                healthy <- healthy + 1
+                if healthy >= 3 then
+                    reduction <- max 0 (reduction-1)
+                    healthy <- 0
+            else healthy <- 0
 
 /// Client-side settings can be changed without closing an active stream.
 type DesktopOptions(quality: DesktopQuality, audio: bool) =

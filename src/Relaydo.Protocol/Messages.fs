@@ -126,8 +126,20 @@ module Message =
     [<Literal>]
     let MaxRpcPayload = 1024 * 1024
 
-    let encode (message: Message) : byte[] =
-        let w = NetWriter(128)
+    let private initialCapacity message =
+        // Avoid growing the buffer again just to append the response error field.
+        // A maximum of 12 header bytes plus 3 UTF-8 bytes per UTF-16 code unit.
+        let rpc (payload: byte[]) (field: string) limit =
+            if payload.Length > MaxRpcPayload then invalidArg (nameof message) "RPC payload too large"
+            12 + payload.Length + 3 * min limit field.Length
+        match message with
+        | Request req -> rpc req.Payload req.Method 128
+        | Response resp -> rpc resp.Payload resp.Error 500
+        | _ -> 128
+
+    /// The writer is private to this message. Its buffer stays valid throughout SendAsync.
+    let encodeMemory (message: Message) : ReadOnlyMemory<byte> =
+        let w = NetWriter(initialCapacity message)
         match message with
         | Info info ->
             w.WriteVarUInt IdInfo |> ignore
@@ -147,19 +159,26 @@ module Message =
             w.WriteVarUInt IdUnpaired |> ignore
             Codec.writeString w 200 reason
         | Request req ->
-            if req.Payload.Length > MaxRpcPayload then invalidArg (nameof message) "RPC payload too large"
             w.WriteVarUInt IdRequest |> ignore
             w.WriteVarUInt req.Id |> ignore
             Codec.writeString w 128 req.Method
             w.WriteBytes(ReadOnlySpan req.Payload) |> ignore
         | Response resp ->
-            if resp.Payload.Length > MaxRpcPayload then invalidArg (nameof message) "RPC payload too large"
             w.WriteVarUInt IdResponse |> ignore
             w.WriteVarUInt resp.Id |> ignore
             w.WriteByte(byte resp.Status) |> ignore
             w.WriteBytes(ReadOnlySpan resp.Payload) |> ignore
             Codec.writeString w 500 resp.Error
-        w.ToArray()
+        w.WrittenMemory
+
+    let encode (message: Message) : byte[] = (encodeMemory message).ToArray()
+
+    // Incoming memory may be pooled. Validate the length before allocating an owned
+    // payload that can outlive the callback for an asynchronous RPC.
+    let private readPayload (reader: NetReader) =
+        let bytes = reader.ReadBytesMemory()
+        if bytes.Length > MaxRpcPayload then Codec.violation $"Byte field longer than {MaxRpcPayload}"
+        bytes.ToArray()
 
     let decode (data: ReadOnlyMemory<byte>) : DecodeResult =
         let result =
@@ -191,12 +210,12 @@ module Message =
                 | IdRequest ->
                     let id = r.ReadVarUInt()
                     let methodName = Codec.readString r 128
-                    let payload = Codec.readBytes r MaxRpcPayload
+                    let payload = readPayload r
                     Decoded(Request { Id = id; Method = methodName; Payload = payload })
                 | IdResponse ->
                     let id = r.ReadVarUInt()
                     let status: RpcStatus = LanguagePrimitives.EnumOfValue(r.ReadByte())
-                    let payload = Codec.readBytes r MaxRpcPayload
+                    let payload = readPayload r
                     let error = Codec.readString r 500
                     Decoded(
                         Response

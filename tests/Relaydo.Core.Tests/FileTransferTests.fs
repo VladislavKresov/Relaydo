@@ -499,3 +499,78 @@ let ``without the shared folders plugin only ordinary file transfers are availab
         do! waitState b id Completed
         Assert.Equal(sha file, sha (Path.Combine(b.ReceiveDirectory, "sample.txt")))
     }
+
+[<Fact>]
+let ``reusable send buffer preserves the files v1 wire format and truncates the final chunk`` () =
+    let id = Guid.NewGuid()
+    for index in [0; 127; 128; Files.MaxEntries - 1] do
+        let chunks = Files.ChunkBuffer(id, index)
+        let struct (first, _) = chunks.Prepare(0L, Files.ChunkSize)
+        let struct (second, full) = chunks.Prepare(11L, Files.ChunkSize)
+        Assert.Same(first, second)
+        full.Span.Fill 7uy
+        Assert.Equal<byte[]>(Files.encodeChunk id index 11L (ReadOnlySpan(full.ToArray())), second)
+        let offset = int64 Int32.MaxValue + 987L
+        let struct (last, tail) = chunks.Prepare(offset, 3)
+        tail.Span.Fill 9uy
+        Assert.Equal<byte[]>(Files.encodeChunk id index offset (ReadOnlySpan [|9uy;9uy;9uy|]), last)
+
+[<Theory>]
+[<InlineData(false)>]
+[<InlineData(true)>]
+let ``crash recovery retains verified files even if the completion journal is unavailable`` (blocked: bool) =
+    task {
+        use dirA = new TestDirectory()
+        use dirB = new TestDirectory()
+        let! a, receiver = paired dirA dirB
+        use _a = a
+        let id = Guid.NewGuid()
+        let entries = [ for i in 0..2 -> { Path = $"file{i}.bin"; Size = 3L } ]
+        let offer = Files.encodeOffer { TransferId = id; Target = Inbox; Entries = entries }
+        let status (b: TestApp) =
+            task {
+                let! reply = a.Node.CallAsync(b.Id, FileMethods.Offer, offer)
+                match Files.decodeReply (ReadOnlyMemory reply) with
+                | Ok info when info.Accepted -> return info.Offsets
+                | other -> return failwith $"Offer failed {other}"
+            }
+        let! initial = status receiver
+        Assert.Equal<int64 list>([0L; 0L; 0L], initial)
+        let incoming = dirB.File "transfers/incoming"
+        let path = Directory.GetFiles(incoming, "*.json") |> Array.exactlyOne
+        let original = File.ReadAllBytes path
+        let created = (transfer receiver id).Value.CreatedAt.UtcTicks
+        let markers = Path.ChangeExtension(path, $"{created}.done") |> nonNull
+        if blocked then Directory.CreateDirectory markers |> ignore
+        let session = (a.Node.TryGetSession receiver.Id).Value
+        let send i =
+            task {
+                let bytes = [|1uy;2uy;3uy|]
+                do! session.SendOn(Channels.Bulk, Files.encodeChunk id i 0L (ReadOnlySpan bytes))
+                do! session.SendOn(Channels.Bulk, Files.encodeFileEnd id i (SHA256.HashData bytes))
+            }
+        do! send 0
+        do! send 1
+        // The disk worker handles packets in order. A byte of the third file means both
+        // earlier completions have been persisted, even if the journal could not open.
+        do! session.SendOn(Channels.Bulk, Files.encodeChunk id 2 0L (ReadOnlySpan [|1uy|]))
+        do! waitUntil "two completions and a prefix" timeout (fun () -> (transfer receiver id).Value.DoneBytes = 7L)
+        let persisted = File.ReadAllBytes path
+        if not blocked then
+            Assert.Equal<byte[]>(original, persisted)
+            Assert.Equal(2L, FileInfo(markers).Length)
+        do! (receiver :> IAsyncDisposable).DisposeAsync()
+        // Simulate an interrupted process before graceful shutdown saved the full manifest.
+        File.WriteAllBytes(path, persisted)
+        if blocked then Directory.Delete markers
+        else File.Delete(Path.Combine(receiver.ReceiveDirectory, "file1.bin"))
+        use! b = startedApp (new TestApp(dirB.Path, "B"))
+        a.Node.AddEndPoint(b.Id, b.EndPoint)
+        do! waitUntil "reconnected" timeout (fun () -> a.Node.Status b.Id = Online && b.Node.Status a.Id = Online)
+        let! resumed = status b
+        let second = if blocked then ResumeOffset.Done else 0L
+        Assert.Equal<int64 list>([ResumeOffset.Done; second; 1L], resumed)
+        Assert.Equal((if blocked then 7L else 4L), (transfer b id).Value.DoneBytes)
+        do! b.Transfers.CancelAsync id
+        Assert.Empty(Directory.GetFiles incoming)
+    }

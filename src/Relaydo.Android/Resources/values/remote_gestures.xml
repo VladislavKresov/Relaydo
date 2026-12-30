@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="remote_gestures_description">Передаёт касания, свайпы, системные кнопки и ввод текста с сопряжённого устройства во время подтверждённого вами сеанса управления. Остановить сеанс можно в уведомлении Relaydo.</string>
+    <string name="remote_gestures_label">Relaydo · Screen control</string>
+    <string name="remote_gestures_description">Allows a paired device to send taps, swipes, system button presses and text input during a remote control session you approved. Stop the session from the Relaydo notification.</string>
 </resources>

@@ -247,7 +247,26 @@ module Files =
     [<Literal>]
     let private KindFileEnd = 2uy
 
-    /// Builds a chunk frame around the data (one copy).
+    /// One packet owned by the sender. Always fill the whole body before sending,
+    /// and await the send before calling Prepare again.
+    type ChunkBuffer(transferId: Guid, index: int) =
+        let prefix = NetWriter(24)
+        do
+            prefix.WriteByte KindChunk |> ignore
+            prefix.WriteGuid transferId |> ignore
+            prefix.WriteVarUInt(uint32 index) |> ignore
+        let headerSize = prefix.Length + sizeof<int64>
+        let mutable packet = Array.empty<byte>
+
+        member _.Prepare(offset: int64, count: int) =
+            if count < 0 || count > ChunkSize then invalidArg (nameof count) "Invalid chunk size"
+            if packet.Length <> headerSize + count then
+                packet <- Array.zeroCreate (headerSize + count)
+                prefix.WrittenMemory.Span.CopyTo(packet.AsSpan())
+            System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(packet.AsSpan(prefix.Length), offset)
+            struct (packet, packet.AsMemory(headerSize, count))
+
+    /// Builds a standalone chunk frame.
     let encodeChunk (transferId: Guid) (index: int) (offset: int64) (data: ReadOnlySpan<byte>) : byte[] =
         let w = NetWriter(32 + data.Length)
         w.WriteByte KindChunk |> ignore

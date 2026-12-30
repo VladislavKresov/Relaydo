@@ -1,6 +1,7 @@
 namespace Relaydo.Core
 
 open System
+open System.Buffers
 open System.Collections.Generic
 open System.IO
 open System.Security.Cryptography
@@ -78,11 +79,19 @@ type internal Incoming =
 /// Writes the frames of one transfer from one session to disk, off the network thread.
 /// The queue is bounded: when the disk is slower than the network, the network thread waits and the
 /// sender's window fills up.
-and [<Sealed>] internal IncomingWorker(transfer: Incoming, session: Session, needed: Set<int>, log: ILogger, persist: unit -> unit) =
+and [<Sealed>] internal IncomingWorker(transfer: Incoming, session: Session, needed: Set<int>, log: ILogger, checkpoint: string, persist: unit -> unit) =
     let queue =
-        Channel.CreateBounded<BulkFrame>(
+        Channel.CreateBounded<struct (BulkFrame * byte[])>(
             BoundedChannelOptions(256, FullMode = BoundedChannelFullMode.Wait, SingleReader = true, SingleWriter = false)
         )
+    // The NetSync receive memory expires when its callback returns. Keep a pooled
+    // copy of the body only until the single writer finishes (or drops) the frame.
+    let release (rental: byte[]) =
+        if rental.Length > 0 then ArrayPool<byte>.Shared.Return(rental, clearArray = true)
+
+    let mutable remaining = needed.Count
+    let mutable useMarkers = transfer.Files.Length > 1
+    let markers = lazy (new FileStream(checkpoint, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read, 1))
     let results = System.Collections.Concurrent.ConcurrentDictionary<int, FileResult>()
     let allEnded = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
     let mutable current = -1
@@ -99,23 +108,33 @@ and [<Sealed>] internal IncomingWorker(transfer: Incoming, session: Session, nee
         match stream with
         | null -> ()
         | s ->
-            try s.Flush(true) with _ -> ()
-            s.Dispose()
             stream <- null
+            try
+                try s.Flush(true)
+                finally s.Dispose()
+            with ex ->
+                broken <- true
+                log.LogWarning(ex, "Transfer {Id}: flush failed", transfer.Id)
 
     let record (index: int) (result: FileResult) =
-        results[index] <- result
-        if needed |> Set.forall results.ContainsKey then allEnded.TrySetResult() |> ignore
+        if results.TryAdd(index, result) then
+            remaining <- remaining - 1
+            if remaining = 0 then allEnded.TrySetResult() |> ignore
 
     let openEntry (index: int) =
         closeStream ()
-        if current >= 0 && not (results.ContainsKey current) then record current FileResult.Incomplete
+        if current >= 0 then
+            record current FileResult.Incomplete
+            if not (isNull hash) then (nonNull hash).Dispose()
+            hash <- null
         current <- index
         broken <- false
         let file = transfer.Files[index]
-        Directory.CreateDirectory transfer.Staging |> ignore
         let part = partOf index
-        let s = new FileStream(part, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read, 1 <<< 16)
+        // The channel already buffers complete 64 KiB frames. A second 64 KiB stream
+        // buffer per file is wasteful for folders full of small documents.
+        let s = new FileStream(part, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read, 1)
+        stream <- s
         match transfer.Prefix.TryGetValue index with
         | true, prefix ->
             hash <- prefix
@@ -123,14 +142,14 @@ and [<Sealed>] internal IncomingWorker(transfer: Incoming, session: Session, nee
             expected <- s.Length
         | _ ->
             hash <- IncrementalHash.CreateHash HashAlgorithmName.SHA256
-            s.SetLength 0L
+            if s.Length <> 0L then s.SetLength 0L
             expected <- 0L
         s.Position <- expected
-        stream <- s
         if expected > file.Size then broken <- true
 
     let finishEntry (index: int) (sha: byte[]) =
         let file = transfer.Files[index]
+        let planned = file.Final
         let h = hash
         closeStream ()
         current <- -1
@@ -165,8 +184,21 @@ and [<Sealed>] internal IncomingWorker(transfer: Incoming, session: Session, nee
         if result <> FileResult.Ok && result <> FileResult.HashMismatch then
             // Keep what arrived for the next attempt only when it is a clean prefix.
             if broken then try File.Delete part with _ -> ()
+        if result = FileResult.Ok then
+            // A one-byte completion marker replaces a full manifest rewrite per file.
+            // Keep the full checkpoint if a late name conflict changed the destination.
+            if file.Final <> planned || not useMarkers then persist ()
+            else
+                try
+                    markers.Value.Position <- int64 index
+                    markers.Value.WriteByte 1uy
+                with ex ->
+                    // The next full snapshot includes any entries completed while storage
+                    // was unavailable. A later connection will try the journal again.
+                    useMarkers <- false
+                    log.LogWarning(ex, "Transfer {Id}: cannot mark file complete", transfer.Id)
+                    persist ()
         record index result
-        persist ()
 
     let handle (frame: BulkFrame) =
         Volatile.Write(&lastActivity, Environment.TickCount64)
@@ -196,17 +228,29 @@ and [<Sealed>] internal IncomingWorker(transfer: Incoming, session: Session, nee
                         if not more then
                             go <- false
                         else
-                            let mutable frame = Unchecked.defaultof<BulkFrame>
-                            while queue.Reader.TryRead(&frame) do
+                            let mutable item = Unchecked.defaultof<struct (BulkFrame * byte[])>
+                            while queue.Reader.TryRead(&item) do
+                                let struct (frame, rental) = item
                                 try
-                                    if Volatile.Read(&discarding) = 0
-                                       && not (results.ContainsKey(match frame with | Chunk(_, i, _, _) | FileEnd(_, i, _) -> i)) then
-                                        handle frame
-                                with ex ->
-                                    log.LogWarning(ex, "Transfer {Id}: write failed", transfer.Id)
-                                    broken <- true
+                                    try
+                                        let index = match frame with | Chunk(_, i, _, _) | FileEnd(_, i, _) -> i
+                                        if Volatile.Read(&discarding) = 0 && not (results.ContainsKey index) then handle frame
+                                    with ex ->
+                                        log.LogWarning(ex, "Transfer {Id}: write failed", transfer.Id)
+                                        broken <- true
+                                finally release rental
                 with ex -> log.LogError(ex, "Transfer {Id}: worker failed", transfer.Id)
             finally
+                queue.Writer.TryComplete() |> ignore
+                let mutable pending = Unchecked.defaultof<struct (BulkFrame * byte[])>
+                while queue.Reader.TryRead(&pending) do
+                    let struct (_, rental) = pending
+                    release rental
+                if markers.IsValueCreated then
+                    try markers.Value.Dispose()
+                    with ex ->
+                        log.LogWarning(ex, "Transfer {Id}: cannot close completion markers", transfer.Id)
+                        persist ()
                 closeStream ()
                 match hash with
                 | null -> ()
@@ -226,13 +270,22 @@ and [<Sealed>] internal IncomingWorker(transfer: Incoming, session: Session, nee
 
     /// Called on the network thread; waits while the queue is full. False once the worker stopped.
     member _.Enqueue(frame: BulkFrame) : bool =
-        if queue.Writer.TryWrite frame then
-            true
+        let index = match frame with | Chunk(_, i, _, _) | FileEnd(_, i, _) -> i
+        if not (needed.Contains index) || Volatile.Read(&discarding) <> 0 then false
         else
+            let struct (_, rental) as item =
+                match frame with
+                | FileEnd _ -> struct (frame, Array.empty<byte>)
+                | Chunk(id, i, offset, data) ->
+                    let buffer = ArrayPool<byte>.Shared.Rent(data.Length)
+                    data.Span.CopyTo(buffer.AsSpan())
+                    struct (Chunk(id, i, offset, ReadOnlyMemory(buffer, 0, data.Length)), buffer)
             try
-                queue.Writer.WriteAsync(frame).AsTask().Wait()
+                if not (queue.Writer.TryWrite item) then
+                    queue.Writer.WriteAsync(item).AsTask().GetAwaiter().GetResult()
                 true
             with _ ->
+                release rental
                 false
 
     /// Waits until every needed entry ended, or until no frame came for `idle`.
@@ -445,6 +498,22 @@ type TransferService
 
     let incomingFileOf (id: Guid) = Path.Combine(incomingDir, id.ToString "N" + ".json")
 
+    // Keep progress under the application's private directory. Bind markers to a
+    // local creation time too, so a later offer reusing an id starts with a clean slate.
+    let checkpointOf id (created: DateTimeOffset) =
+        Path.ChangeExtension(incomingFileOf id, $"{created.UtcTicks}.done") |> nonNull
+
+    let restoreCompletions id created (files: IncomingFile[]) =
+        let path = checkpointOf id created
+        if File.Exists path then
+            try
+                use markers = File.OpenRead path
+                for file in files do
+                    if markers.ReadByte() = 1 && not file.Done then
+                        let final = FileInfo file.Final
+                        file.Done <- final.Exists && final.Length = file.Size
+            with ex -> log.LogWarning(ex, "Cannot load file completion markers for {Id}", id)
+
     let writeIncoming (i: Incoming) =
         let x = JsonObject()
         x["id"] <- JsonValue.Create(i.Id.ToString "N")
@@ -480,6 +549,7 @@ type TransferService
 
     let forgetIncoming (i: Incoming) =
         try File.Delete(incomingFileOf i.Id) with _ -> ()
+        try File.Delete(checkpointOf i.Id i.CreatedAt) with _ -> ()
         deleteStaging i
         for KeyValue(_, h) in i.Prefix do
             h.Dispose()
@@ -505,6 +575,7 @@ type TransferService
                     match Json.guid x "id", Json.str x "peer", Json.str x "location", Json.str x "staging" with
                     | Some id, Some peer, Some location, Some staging when files.Length > 0 ->
                         let created = Json.time x "createdAt" |> Option.defaultValue DateTimeOffset.Now
+                        restoreCompletions id created files
                         let i =
                             { Id = id
                               PeerId = peer
@@ -588,27 +659,30 @@ type TransferService
                     FileMode.Open,
                     FileAccess.Read,
                     FileShare.ReadWrite ||| FileShare.Delete,
-                    1 <<< 16,
+                    1,
                     FileOptions.Asynchronous ||| FileOptions.SequentialScan
                 )
             use hash = IncrementalHash.CreateHash HashAlgorithmName.SHA256
-            let buffer = Array.zeroCreate<byte> Files.ChunkSize
-            // The receiver continues from `offset`: hash what it already has without sending it.
+            let chunks = Files.ChunkBuffer(o.Id, index)
             let mutable position = 0L
-            while position < offset do
-                let! n = stream.ReadAsync(buffer.AsMemory(0, int (min (int64 buffer.Length) (offset - position))), ct)
-                if n = 0 then raise (InvalidDataException $"Файл изменился: {file.Path}")
-                hash.AppendData(buffer, 0, n)
-                position <- position + int64 n
             while position < file.Size do
                 ct.ThrowIfCancellationRequested()
-                let! n = stream.ReadAsync(buffer.AsMemory(0, int (min (int64 buffer.Length) (file.Size - position))), ct)
-                if n = 0 then raise (InvalidDataException $"Файл изменился: {file.Path}")
-                hash.AppendData(buffer, 0, n)
-                do! s.SendOn(Channels.Bulk, Files.encodeChunk o.Id index position (ReadOnlySpan(buffer, 0, n)))
+                // Hash an existing prefix without resending it. Stop exactly at the resume
+                // offset even if the previous session ended halfway through a chunk.
+                let send = position >= offset
+                let limit = if send then file.Size else offset
+                let n = int (min (int64 Files.ChunkSize) (limit - position))
+                let struct (packet, body) = chunks.Prepare(position, n)
+                try
+                    do! stream.ReadExactlyAsync(body, ct)
+                with :? EndOfStreamException ->
+                    raise (InvalidDataException $"Файл изменился: {file.Path}")
+                hash.AppendData(body.Span)
+                if send then
+                    do! s.SendOn(Channels.Bulk, packet)
+                    Interlocked.Add(&o.Done, int64 n) |> ignore
+                    progress ()
                 position <- position + int64 n
-                Interlocked.Add(&o.Done, int64 n) |> ignore
-                progress ()
             do! s.SendOn(Channels.Bulk, Files.encodeFileEnd o.Id index (hash.GetHashAndReset()))
         }
 
@@ -800,6 +874,7 @@ type TransferService
     /// Places the entries of a new transfer under the folder: safe names, no overwriting.
     let planFiles (location: string) (entries: FileEntry list) : Result<IncomingFile[], string> =
         let renamedTop = Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        let usedTop = HashSet<string>(StringComparer.OrdinalIgnoreCase)
         let taken = HashSet<string>(StringComparer.OrdinalIgnoreCase)
         let mutable error = None
         let files =
@@ -815,7 +890,8 @@ type TransferService
                         match renamedTop.TryGetValue top with
                         | true, t -> t
                         | _ ->
-                            let t = SafePath.uniqueName location top (fun n -> renamedTop.ContainsValue n)
+                            let t = SafePath.uniqueName location top usedTop.Contains
+                            usedTop.Add t |> ignore
                             renamedTop[top] <- t
                             t
                     let parts = newTop :: parts.Tail
@@ -987,7 +1063,7 @@ type TransferService
                         lock gate (fun () ->
                             if stopping || not (isCurrent ctx.Session) then false
                             else
-                                i.Worker <- Some(IncomingWorker(i, ctx.Session, needed, log, (fun () -> saveIncoming i)))
+                                i.Worker <- Some(IncomingWorker(i, ctx.Session, needed, log, checkpointOf i.Id i.CreatedAt, (fun () -> saveIncoming i)))
                                 i.State <- Running
                                 incoming[i.Id] <- i
                                 true)
@@ -1099,8 +1175,8 @@ type TransferService
                 return [||]
         }
 
-    let onBulk (s: Session) (data: byte[]) =
-        match Files.decodeFrame (ReadOnlyMemory data) with
+    let onBulk (s: Session) (data: ReadOnlyMemory<byte>) =
+        match Files.decodeFrame data with
         | Error reason -> log.LogDebug("{Session}: bad bulk frame ({Reason})", s, reason)
         | Ok frame ->
             let id = match frame with | Chunk(id, _, _, _) | FileEnd(id, _, _) -> id
@@ -1198,7 +1274,7 @@ type TransferService
         node.RegisterRpc(FileMethods.Offer, Permission.None, onOffer) // checked per target
         node.RegisterRpc(FileMethods.Finish, Permission.None, onFinish)
         node.RegisterRpc(FileMethods.Cancel, Permission.None, onCancel)
-        node.RegisterChannel(Channels.Bulk, onBulk)
+        node.RegisterMemoryChannel(Channels.Bulk, onBulk)
         node.AddCapability "files/1"
         node.PeerConnected.Add(fun s -> pump s.PeerDeviceId)
         node.PeerDisconnected.Add onPeerDisconnected

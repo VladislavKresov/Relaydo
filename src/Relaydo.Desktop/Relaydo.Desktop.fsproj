@@ -5,7 +5,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <AssemblyName>Relaydo</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <ApplicationIcon>..\Relaydo.UI\Assets\avalonia-logo.ico</ApplicationIcon>
+    <ApplicationIcon>..\Relaydo.UI\Assets\Relaydo.ico</ApplicationIcon>
   </PropertyGroup>
 
   <PropertyGroup>

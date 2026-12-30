@@ -41,6 +41,41 @@ let ``every message survives encode and decode`` () =
         Assert.Equal(m, roundTrip m)
 
 [<Fact>]
+let ``RPC borrowed buffers preserve v1 bytes and never escape decoding`` () =
+    let payload = [|1uy; 2uy; 3uy|]
+    let id = 128u
+    let calls =
+        [ Request { Id = id; Method = "x"; Payload = payload },
+          [|10uy; 128uy; 1uy; 1uy; 120uy; 3uy; 1uy; 2uy; 3uy|]
+          Response { Id = id; Status = RpcStatus.Ok; Payload = payload; Error = "" },
+          [|11uy; 128uy; 1uy; 0uy; 3uy; 1uy; 2uy; 3uy; 0uy|] ]
+    for message, wire in calls do
+        let encoded = Message.encodeMemory message
+        Assert.Equal<byte[]>(wire, encoded.ToArray())
+        // NetSync may hand out a slice and immediately reuse it on return.
+        let pooled = Array.create (wire.Length + 16) 255uy
+        encoded.CopyTo(pooled.AsMemory(7))
+        let decoded = Message.decode (ReadOnlyMemory(pooled, 7, wire.Length))
+        Array.Clear pooled
+        Assert.Equal(Decoded message, decoded)
+
+[<Fact>]
+let ``RPC length limit is inclusive and oversized data fails in either direction`` () =
+    let payload = Array.create Message.MaxRpcPayload 42uy
+    let response bytes = Response { Id = UInt32.MaxValue; Status = RpcStatus.Ok; Payload = bytes; Error = "" }
+    let encoded = Message.encodeMemory (response payload)
+    match Message.decode encoded with
+    | Decoded (Response result) -> Assert.True(result.Payload.AsSpan().SequenceEqual(payload))
+    | _ -> failwith "Maximum response was rejected"
+    let tooLarge = Array.zeroCreate<byte> (Message.MaxRpcPayload + 1)
+    Assert.Throws<ArgumentException>(fun () -> Message.encodeMemory (response tooLarge) |> ignore) |> ignore
+    let w = NetWriter(tooLarge.Length + 16)
+    w.WriteVarUInt(11u).WriteVarUInt(1u).WriteByte(0uy).WriteBytes(tooLarge).WriteString("") |> ignore
+    match Message.decode w.WrittenMemory with
+    | Malformed _ -> ()
+    | _ -> failwith "Oversized RPC was accepted"
+
+[<Fact>]
 let ``unknown message ids are reported, not failed`` () =
     let w = NetSync.Serialization.NetWriter()
     w.WriteVarUInt(999u).WriteString("future") |> ignore

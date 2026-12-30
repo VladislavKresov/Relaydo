@@ -7,9 +7,9 @@ An extension runs as a separate desktop service. Relaydo owns device discovery, 
 ## Try the WordCount extension
 
 1. Build Relaydo from this branch with .NET 10. Run the [sample](../samples/WordCount/Program.cs) from the repository root. On Windows, use `dotnet run --project samples/WordCount -- "$env:LOCALAPPDATA\Relaydo"`. For an isolated profile, pass the same absolute directory as Relaydo's `--data-dir`.
-2. Leave the service running. It creates a private identity and publishes its manifest after binding port 48721. Start or restart Relaydo. The Plugins tab shows the number of local actions and the manifest directory. Check the Relaydo log for rejected files.
-3. Pair two devices running API-capable builds. On the host, open the terminal's device page and grant `example.text.count`. Grants default to off for every pairing, including existing devices.
-4. On the terminal, open the host's device page, fetch actions and run the example. Input `{"text":"one two three"}` returns `{"words":3}`. Try revoking the grant and running the cached action again.
+2. Leave the service running. It creates a private identity and publishes its manifest after binding port 48721. Start or restart Relaydo. Open **Plugins → Built-in → Extension information** to see the number of local actions and the manifest directory. Check the Relaydo log for rejected files.
+3. Pair two devices running API-capable builds. On the host, open the terminal’s card in **Devices**, select **Access** and grant `example.text.count`. Grants default to off for every pairing, including existing devices.
+4. On the terminal, open **Apps** and select **Count words** on the host. You can also open the host’s device card and refresh the list under **Apps and actions**. Input `{"text":"one two three"}` returns `{"words":3}`. Try revoking the grant and running the cached action again.
 5. To uninstall, revoke the grants, stop the service, remove its manifest and restart Relaydo. Remove its private identity files if retiring the installation. This manual mode is useful during development. For distribution, see signed packages below.
 
 ## Build a service
@@ -100,7 +100,7 @@ Rules are local to the terminal, scoped to the pairing and exact action revision
 
 ## Built-in catalog
 
-On Windows x64, open Plugins and click Install next to Ollama Chat. The same card offers Update when a newer version is available. Restart Relaydo to activate the change. Review the action grants after updates. The service runs with your OS privileges.
+On Windows x64, open **Plugins → Catalog** and click **Install** next to Ollama Chat. The same card offers **Update** when a newer version is available. Restart Relaydo to activate the change, then open **Apps** to launch the chat. Review the action grants after updates. The service runs with your OS privileges.
 
 Relaydo ships with a baseline package listing and pins the trusted signing key per plugin ID. On first opening the catalog and on refresh it reads the latest published plugins.json asset among the 30 most recent GitHub releases. Only supported IDs, platforms and repository URLs qualify. The package must pass signature, digest, publisher, ID, version and runtime checks. Publisher changes and downgrades are rejected. The separate third-party section retains manual trust verification.
 
@@ -122,7 +122,7 @@ dotnet run --project sdk/Relaydo.Pack -- pack C:\Private\publisher.pem example.t
 
 The packer signs the format, plugin ID, three-part numeric version, runtime and SHA-256 payload digest with ECDSA. The package begins with a 1024-byte ASCII header padded with spaces. Its seven LF-separated fields are `relaydo-1`, ID, version, runtime, uppercase payload digest, base64 public key (SPKI) and base64 signature (P1363 over the first five fields joined with LF, SHA-256). The binary follows, up to 192 MiB.
 
-In Plugins, open the catalog folder and copy the package there, then refresh. Alternatively enter the HTTPS address of a publisher's JSON feed and select a package to download. Feed links are untrusted metadata. The downloader checks the signed package against the requested ID, runtime and version before adding it to the local catalog.
+Open **Plugins → Catalog → Local packages**, select **Open folder**, copy the package there and select **Refresh list**. To download a package instead, expand **External catalog**, enter the HTTPS address of the publisher’s JSON feed and select **Load catalog**. Select **Download** for the package you want, then open **Local packages** to install it. Feed links are untrusted metadata. The downloader checks the signed package against the requested ID, runtime and version before adding it to the local catalog.
 
 ```json
 {

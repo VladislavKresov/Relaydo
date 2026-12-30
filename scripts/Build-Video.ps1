@@ -11,6 +11,12 @@ $src = Join-Path $PSScriptRoot '../src/Relaydo.Platform.Desktop/Windows/Video.cp
 $audio = Join-Path $PSScriptRoot '../src/Relaydo.Platform.Desktop/Windows/Audio.cpp'
 Push-Location $out.FullName
 try {
-    & cl.exe /nologo /std:c++17 /EHsc /O2 /MT /LD /guard:cf $src $audio /link /out:Relaydo.Video.dll mfplat.lib mfuuid.lib wmcodecdspuuid.lib ole32.lib oleaut32.lib uuid.lib
+    $pointer = Join-Path (Split-Path $src) 'DesktopPointer.hlsl'
+    foreach ($stage in @('vertex','pixel')) {
+        $profile = if ($stage -eq 'vertex') { 'vs_4_0' } else { 'ps_4_0' }
+        & fxc.exe /nologo /O3 /T $profile /E $stage /Vn "pointer_$stage" /Fh "pointer_$stage.h" $pointer
+        if ($LASTEXITCODE) { throw 'Windows pointer shader compilation failed.' }
+    }
+    & cl.exe /I $out.FullName /nologo /std:c++17 /EHsc /O2 /MT /LD /guard:cf $src $audio /link /out:Relaydo.Video.dll d3d11.lib dxgi.lib user32.lib evr.lib mfplat.lib mfuuid.lib wmcodecdspuuid.lib ole32.lib oleaut32.lib uuid.lib
     if ($LASTEXITCODE) { throw 'Windows video bridge compilation failed.' }
 } finally { Pop-Location }

@@ -11,6 +11,9 @@
 #include <cstring>
 #include <memory>
 #include <execution>
+#if defined(_M_X64)
+#include <emmintrin.h>
+#endif
 
 // Keep conversions in disjoint row ranges. No network fragments or out-of-order frames.
 template<class Convert>
@@ -25,14 +28,58 @@ using Microsoft::WRL::ComPtr;
 static void check(HRESULT hr) { if (FAILED(hr)) throw hr; }
 static BYTE clip(int n) { return static_cast<BYTE>(std::clamp(n, 0, 255)); }
 
+// SSE2 is part of the Windows x64 baseline. Keep signed 32-bit intermediates
+// through the BT.601 rounding step so saturation is identical to the scalar tail.
+static void nv12Row(BYTE* dest, const BYTE* lum, const BYTE* uv, UINT width) {
+    UINT x = 0;
+#if defined(_M_X64)
+    const auto zero = _mm_setzero_si128();
+    const auto alpha = _mm_set1_epi8(-1);
+    const auto round = _mm_set1_epi32(128);
+    const auto green = _mm_set_epi16(-208,-100,-208,-100,-208,-100,-208,-100);
+    for (; x+8<=width; x+=8) {
+        auto y = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(lum+x));
+        auto chroma = _mm_loadl_epi64(reinterpret_cast<const __m128i*>(uv+x));
+        y = _mm_sub_epi16(_mm_unpacklo_epi8(y,zero),_mm_set1_epi16(16));
+        chroma = _mm_sub_epi16(_mm_unpacklo_epi8(chroma,zero),_mm_set1_epi16(128));
+        auto lo = _mm_add_epi32(round,_mm_madd_epi16(_mm_unpacklo_epi16(y,zero),_mm_set1_epi32(298)));
+        auto hi = _mm_add_epi32(round,_mm_madd_epi16(_mm_unpackhi_epi16(y,zero),_mm_set1_epi32(298)));
+        // Each (U,V) pair is shared by adjacent pixels.
+        auto channel = [=](__m128i coeffs) {
+            auto delta = _mm_madd_epi16(chroma,coeffs);
+            auto first = _mm_add_epi32(lo,_mm_unpacklo_epi32(delta,delta));
+            auto last = _mm_add_epi32(hi,_mm_unpackhi_epi32(delta,delta));
+            auto words = _mm_packs_epi32(_mm_srai_epi32(first,8),_mm_srai_epi32(last,8));
+            return _mm_packus_epi16(words,zero);
+        };
+        auto bg = _mm_unpacklo_epi8(channel(_mm_set1_epi32(516)),channel(green));
+        auto ra = _mm_unpacklo_epi8(channel(_mm_set1_epi32(409<<16)),alpha);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dest+4*x),_mm_unpacklo_epi16(bg,ra));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(dest+4*x+16),_mm_unpackhi_epi16(bg,ra));
+    }
+#endif
+    for (; x<width; ++x) {
+        int c=298*(int(lum[x])-16)+128, d=uv[x&~1]-128, e=uv[x|1]-128;
+        dest[4*x] = clip((c+516*d)>>8);
+        dest[4*x+1] = clip((c-100*d-208*e)>>8);
+        dest[4*x+2] = clip((c+409*e)>>8);
+        dest[4*x+3] = 255;
+    }
+}
+
 struct Thread {
     HRESULT hr = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     ~Thread() { if (SUCCEEDED(hr)) CoUninitialize(); }
 };
 
+#include "DesktopCapture.h"
+
 struct Codec {
+    std::unique_ptr<GpuInput> gpu;
     UINT w, h;
     bool encode;
+    UINT rate = 100;
+    UINT bitrate() const { return w*h > 1280*800 ? 16000000 : w*h <= 854*480 ? 2200000 : 8000000; }
     LONGLONG pts = 0;
     ComPtr<IMFTransform> transform;
     ComPtr<IMFMediaEventGenerator> events;
@@ -53,6 +100,7 @@ struct Codec {
         transform.Reset();
         if (activation) activation->ShutdownObject();
         activation.Reset();
+        gpu.reset();
         MFShutdown();
     }
 
@@ -66,7 +114,7 @@ struct Codec {
         check(MFSetAttributeRatio(t.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1));
         check(t->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
         if (avc && encode) {
-            check(t->SetUINT32(MF_MT_AVG_BITRATE, w*h > 1280*800 ? 16000000 : w*h <= 854*480 ? 2200000 : 8000000));
+            check(t->SetUINT32(MF_MT_AVG_BITRATE, bitrate()));
             check(t->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Base));
         }
         return t;
@@ -117,6 +165,7 @@ struct Codec {
         auto avc = type(true);
         if (encode) {
             auto raw = type(false);
+            if (gpu) gpu->configure(transform.Get(),raw.Get(),w,h);
             check(transform->SetOutputType(0, avc.Get(), 0));
             check(transform->SetInputType(0, raw.Get(), 0));
         } else {
@@ -170,10 +219,14 @@ struct Codec {
         check(buf->Unlock());
         check(buf->SetCurrentLength(size));
         check(sample->AddBuffer(buf.Get()));
+        submit(sample.Get());
+    }
+
+    void submit(IMFSample* sample) {
         check(sample->SetSampleTime(pts));
         check(sample->SetSampleDuration(166667));
         pts += 166667;
-        check(transform->ProcessInput(0, sample.Get(), 0));
+        check(transform->ProcessInput(0, sample, 0));
     }
 
     int read(BYTE* dest, DWORD capacity) {
@@ -207,15 +260,7 @@ struct Codec {
             if (ok && encode) std::memcpy(dest,p,len);
             else if (ok) {
                 convertRows(h, [&](UINT y) {
-                    BYTE* pixel = dest + 4*w*y;
-                    const BYTE* uv = p+stride*(rows+y/2);
-                    for (UINT x=0; x<w; ++x) {
-                        int c=298*(int(p[y*stride+x])-16)+128, d=uv[x&~1]-128, e=uv[x|1]-128;
-                        *pixel++ = clip((c+516*d)>>8);
-                        *pixel++ = clip((c-100*d-208*e)>>8);
-                        *pixel++ = clip((c+409*e)>>8);
-                        *pixel++ = 255;
-                    }
+                    nv12Row(dest+4*w*y,p+stride*y,p+stride*(rows+y/2),w);
                 });
             }
             check(buf->Unlock());
@@ -254,6 +299,7 @@ API HRESULT video_open(UINT w, UINT h, int encode, Codec** result) {
             try {
                 auto c = std::make_unique<Codec>(w,h,true);
                 c->activation = a;
+                if (encode == 2) c->gpu = std::make_unique<GpuInput>();
                 check(a->ActivateObject(IID_PPV_ARGS(&c->transform)));
                 c->configure();
                 *result = c.release();
@@ -283,6 +329,55 @@ API int video_process(Codec* c, const BYTE* data, DWORD size, BYTE* dst, DWORD c
         if (c->inputs) { --c->inputs; c->feed(data,size); }
         return bytes;
     } catch (HRESULT hr) { return hr; } catch (...) { return E_FAIL; }
+}
+
+API int video_capture(Codec* c, BYTE* dst, DWORD capacity) {
+    Thread thread;
+    if (!c || !c->gpu || !dst || !capacity) return E_INVALIDARG;
+    try {
+        c->poll();
+        int bytes = 0;
+        if (c->outputs) {
+            --c->outputs;
+            bytes = c->read(dst,capacity);
+            c->poll();
+        }
+        if (c->inputs) {
+            auto sample = c->gpu->acquire();
+            if (sample) {
+                --c->inputs;
+                c->submit(sample.Get());
+            }
+        }
+        return bytes;
+    } catch (HRESULT hr) { return hr; } catch (...) { return E_FAIL; }
+}
+
+API void video_configure(Codec* c, UINT percent, int idle) {
+    Thread thread;
+    if (!c || !c->encode || percent < 35 || percent > 100) return;
+    if (c->gpu) c->gpu->idle = idle != 0;
+    if (percent == c->rate) return;
+    ComPtr<ICodecAPI> api;
+    if (SUCCEEDED(c->transform.As(&api))) {
+        VARIANT value{};
+        value.vt = VT_UI4;
+        value.ulVal = c->bitrate()/100*percent;
+        if (SUCCEEDED(api->SetValue(&CODECAPI_AVEncCommonMeanBitRate,&value))) c->rate = percent;
+    }
+}
+
+// Best effort. Encoders without dynamic IDR support still emit periodic key frames.
+API void video_request_keyframe(Codec* c) {
+    Thread thread;
+    if (c && c->gpu) c->gpu->refresh = true;
+    ComPtr<ICodecAPI> api;
+    if (c && c->encode && SUCCEEDED(c->transform.As(&api))) {
+        VARIANT force = {};
+        force.vt = VT_UI4;
+        force.ulVal = 1;
+        api->SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &force);
+    }
 }
 
 API void video_close(Codec* c) {

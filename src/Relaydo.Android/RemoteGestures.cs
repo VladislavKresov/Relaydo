@@ -13,7 +13,7 @@ namespace Relaydo.Android;
 
 /// Enabled manually in Android settings. No window-content access, key filtering or
 /// accessibility event subscriptions. An approved ScreenShare owns the input adapter.
-[Service(Label = "Relaydo · Управление экраном", Exported = true,
+[Service(Label = "@string/remote_gestures_label", Exported = true,
     Permission = "android.permission.BIND_ACCESSIBILITY_SERVICE")]
 [IntentFilter(["android.accessibilityservice.AccessibilityService"])]
 [MetaData("android.accessibilityservice", Resource = "@xml/remote_gestures")]

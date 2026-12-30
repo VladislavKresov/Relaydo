@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Relaydo · Логотип и палитра Pulse</title>
+  <link rel="icon" href="pulse.svg" type="image/svg+xml">
+  <style>
+    * { box-sizing: border-box }
+    :root {
+      color-scheme: light;
+      --canvas: #F4F6FA; --sheet: #FFFFFF; --line: #E0E5EF;
+      --ink: #171D2C; --muted: #606C80; --tint: #E8EFFF;
+      --primary: #275DF5; --hover: #1849D6; --blue: #82A8FF; --banner: #1A3166;
+      --accent: var(--primary);
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --canvas: #0F1219; --sheet: #191D26; --line: #2B3240;
+      --ink: #F1F4FC; --muted: #A8B3C6; --tint: #21335B;
+      --accent: var(--blue);
+    }
+    body {
+      margin: 0;
+      background: var(--canvas);
+      color: var(--ink);
+      font: 16px/1.45 "Segoe UI", system-ui, sans-serif;
+    }
+    main { max-width: 1220px; margin: auto; padding: 38px 44px }
+    header, nav, nav button, a, .caption { display: flex; align-items: center }
+    header, .caption { justify-content: space-between; gap: 12px }
+    header { margin-bottom: 24px }
+    h1, h2, p { margin: 0 }
+    h1, h2 { font-size: 24px; font-weight: 650; letter-spacing: -.6px }
+    button, a { color: inherit; font: inherit; cursor: pointer }
+    button { border: 0; padding: 0; background: none }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px }
+    nav { padding: 4px; background: var(--line); border-radius: 14px }
+    nav button, a {
+      justify-content: center; gap: 8px; padding: 9px 16px;
+      border-radius: 10px; font-size: 14px; font-weight: 600;
+    }
+    nav button[aria-pressed=true] { background: var(--sheet); box-shadow: 0 1px 5px #0f12191a }
+    nav button[aria-pressed=false] { color: var(--muted) }
+    nav button[aria-pressed=false]:hover { color: var(--ink) }
+    nav svg, a svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+    article {
+      display: grid; grid-template-columns: 48% 1fr;
+      background: var(--sheet); border: 1px solid var(--line);
+      border-radius: 24px; overflow: hidden;
+    }
+    .mark {
+      position: relative; display: grid; place-items: center; overflow: hidden;
+      background: radial-gradient(ellipse at center, var(--sheet) -30%, var(--tint) 78%);
+      color: var(--accent);
+    }
+    .mark::before {
+      content: ""; position: absolute; inset: 0;
+      background: radial-gradient(currentColor 1px, transparent 1px) center / 20px 20px;
+      mask-image: radial-gradient(ellipse, transparent 18%, #000);
+      opacity: .20;
+    }
+    .routes {
+      position: absolute; width: 100%; height: 100%;
+      stroke: currentColor; stroke-width: 1.6; fill: none;
+    }
+    .routes path { opacity: .25 }
+    .routes g { fill: var(--sheet); stroke-width: 2.5; opacity: .74 }
+    .mark img { position: relative; width: 43%; max-width: 226px; filter: drop-shadow(0 18px 22px #1041bd35) }
+    .details { padding: 36px clamp(28px, 4vw, 52px) 32px }
+    .details h2 { font-size: 54px; letter-spacing: -2.4px; line-height: 1.15; font-weight: 700 }
+    .details p { color: var(--muted); margin: 12px 0 23px; max-width: 420px; line-height: 1.55; text-wrap: balance }
+    a {
+      width: max-content; text-decoration: none; color: white; background: var(--primary);
+      padding: 12px 20px; font-size: 15px; border-radius: 12px;
+    }
+    a:hover { background: var(--hover) }
+    .sizes {
+      display: flex; justify-content: space-between; align-items: end;
+      padding: 26px 0 0; margin: 32px 0 0; border-top: 1px solid var(--line);
+    }
+    figure { margin: 0; text-align: center }
+    figure img { display: block; margin: auto }
+    figcaption { margin-top: 10px; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums }
+    section { margin-top: 32px }
+    .caption p { color: var(--muted); font-size: 14px }
+    .swatches { display: grid; grid-template-columns: repeat(6,1fr); gap: 16px; margin-top: 20px }
+    .swatches button { min-width: 0; color: var(--muted); font-size: 14px; text-align: left; border-radius: 12px }
+    .swatches button::before {
+      display: block; content: ""; background: var(--sample); height: 70px; margin-bottom: 10px;
+      border-radius: 14px; box-shadow: inset 0 0 0 1px #80889b1c;
+    }
+    .swatches button:hover::before { box-shadow: inset 0 0 0 2px #80889b82 }
+    .swatches code { display: block; color: var(--ink); margin-top: 4px; font: 600 15px/1.2 Consolas, monospace }
+    output {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      width: max-content; max-width: 95vw; border-radius: 12px;
+      color: var(--sheet); background: var(--ink); padding: 12px 18px;
+    }
+    output:empty { display: none }
+    @media (max-width: 960px) {
+      main { padding: 24px }
+      article { grid-template-columns: 43% 1fr }
+      .mark img { width: 51% }
+      .details { padding: 26px }
+      .swatches { gap: 12px }
+    }
+    @media (max-width: 740px) {
+      main { max-width: 570px; padding: 20px 16px 32px }
+      header, .caption { align-items: start; flex-direction: column }
+      header { margin-bottom: 16px }
+      h1, h2 { font-size: 22px }
+      nav, nav button { width: 100% }
+      article { display: block }
+      .mark { height: clamp(212px,58vw,278px) }
+      .mark img { width: 40%; max-width: 158px }
+      .details { padding: 21px 24px }
+      .details h2 { font-size: 40px; letter-spacing: -1.6px }
+      .details p { font-size: 15px; margin: 8px 0 18px }
+      .sizes { padding-top: 18px; margin-top: 22px }
+      section { margin-top: 22px }
+      .caption { gap: 4px }
+      .swatches { grid-template-columns: repeat(3,1fr); margin-top: 14px; row-gap: 18px }
+      .swatches button::before { height: 46px; border-radius: 10px; margin-bottom: 6px }
+    }
+    @media (max-width: 380px) {
+      .details { padding-inline: 16px }
+      .swatches button, .swatches code, figcaption { font-size: 12px }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Логотип и палитра</h1>
+      <nav aria-label="Тема страницы">
+        <button data-mode="light" aria-pressed="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5L19 19M5 19l1.5-1.5M17.5 6.5L19 5"/></svg>
+          Светлая
+        </button>
+        <button data-mode="dark" aria-pressed="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 13A9 9 0 1 1 11 3a8 8 0 0 0 10 10Z"/></svg>
+          Тёмная
+        </button>
+      </nav>
+    </header>
+    <article>
+      <div class="mark">
+        <svg class="routes" viewBox="0 0 540 400" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <path d="M-20 112H90Q106 112 118 124L193 199H350L423 126Q437 112 450 112H570M-20 278H90Q106 278 118 266L186 198H353L421 266Q433 278 449 278H565"/>
+          <path d="M-20 176H60Q76 176 88 164L104 148M-20 338H59Q75 338 87 326L121 292M558 181H490Q474 181 462 169L439 146M565 338H483Q467 338 455 326L421 292" stroke-dasharray="4 6"/>
+          <g><circle cx="90" cy="112" r="8"/><circle cx="90" cy="278" r="6"/><circle cx="450" cy="112" r="6"/><circle cx="449" cy="278" r="8"/></g>
+        </svg>
+        <img src="pulse.svg" alt="Белая буква R с голубой ветвью и тремя точками на синем фоне">
+      </div>
+      <div class="details">
+        <h2>Relaydo</h2>
+        <p>В знаке «Маршрут» линии между тремя узлами сети образуют букву R.</p>
+        <a href="pulse.svg" download="relaydo.svg">
+          <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>
+          Скачать SVG
+        </a>
+        <div class="sizes" role="group" aria-label="Значок в разных размерах">
+          <figure><img src="pulse.svg" width="16" height="16" alt=""><figcaption>16 px</figcaption></figure>
+          <figure><img src="pulse.svg" width="24" height="24" alt=""><figcaption>24 px</figcaption></figure>
+          <figure><img src="pulse.svg" width="32" height="32" alt=""><figcaption>32 px</figcaption></figure>
+          <figure><img src="pulse.svg" width="48" height="48" alt=""><figcaption>48 px</figcaption></figure>
+          <figure><img src="pulse.svg" width="64" height="64" alt=""><figcaption>64 px</figcaption></figure>
+        </div>
+      </div>
+    </article>
+    <section>
+      <div class="caption"><h2>Палитра Pulse</h2><p>Нажмите на цвет, чтобы скопировать код</p></div>
+      <div class="swatches">
+        <button style="--sample:var(--primary)">Основной<code></code></button>
+        <button style="--sample:var(--hover)">Наведение<code></code></button>
+        <button style="--sample:var(--blue)">Голубой<code></code></button>
+        <button style="--sample:var(--tint)">Подложка<code></code></button>
+        <button style="--sample:var(--banner)">Баннер<code></code></button>
+        <button style="--sample:var(--ink)">Текст<code></code></button>
+      </div>
+    </section>
+  </main>
+  <output role="status"></output>
+  <script>
+    const statusBox = document.querySelector("output");
+    const modes = document.querySelectorAll("nav button");
+    const samples = document.querySelectorAll(".swatches button");
+    let timer;
+    async function copyCode(code) {
+      try {
+        await navigator.clipboard.writeText(code.textContent);
+        statusBox.textContent = "Скопировано " + code.textContent;
+      } catch {
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        const selection = window.getSelection();
+        selection.removeAllRanges();
+        selection.addRange(range);
+        statusBox.textContent = "Код выделен для копирования";
+      }
+      clearTimeout(timer);
+      timer = setTimeout(() => statusBox.textContent = "", 2000);
+    }
+    function setTheme(mode) {
+      document.documentElement.dataset.theme = mode;
+      modes.forEach(b => b.setAttribute("aria-pressed", b.dataset.mode === mode));
+      for (const button of samples) {
+        button.querySelector("code").textContent = getComputedStyle(button).getPropertyValue("--sample").trim();
+      }
+    }
+    samples.forEach(b => b.addEventListener("click", () => copyCode(b.querySelector("code"))));
+    modes.forEach(b => b.addEventListener("click", () => setTheme(b.dataset.mode)));
+    setTheme(matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  </script>
+</body>
+</html>

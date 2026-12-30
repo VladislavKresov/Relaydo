@@ -382,6 +382,46 @@ let ``extension widgets bind only declared fields once and reject executable con
                 action.Ui.Replace("row","script"); action.Ui.Replace("1","2"); "{}" ] do
         Assert.True((ExtensionLayout.tryRead { action with Ui = ui }).IsNone)
 
+let private translatedAction =
+    { Id = "demo.chat"; Title = "Demo"; Revision = String('a',64); Example = """{"tone":"neutral","prompt":""}"""
+      Mode = "stream"; Choices = """{"tone":["neutral","friendly"]}"""; Shared = false
+      Ui = """{
+        "version":1,"dynamicChoices":true,
+        "submit":"Go","submit.ru":"Начать","submit.en":"Send",
+        "chat":{"bind":"prompt","placeholder":"Message","placeholder.ru":"Текст"},
+        "children":[
+          {"type":"text","text":"Help","text.en":"Instructions"},
+          {"type":"section","label":"Options","label.ru":"Настройки","children":[
+            {"type":"field","type.ru":"script","bind":"tone","bind.ru":"prompt",
+             "label":"Tone","label.ru":"Стиль","label.en":"Style"}
+          ]}
+        ]}""" }
+
+[<Fact>]
+let ``localized ui resolves display text per key and keeps widget types and parameter names`` () =
+    let expected submit hint caption section field =
+        Some { Submit = submit; Chat = Some("prompt", hint); DynamicChoices = true
+               Widgets = [ Caption caption; Section(section, [ Field("tone", field, false) ]) ] }
+    let source = expected "Go" "Message" "Help" "Options" "Tone"
+    Assert.Equal(source, ExtensionLayout.tryRead translatedAction)
+    Assert.Equal(source, ExtensionLayout.tryReadLocalized "fr" translatedAction)
+    Assert.Equal(expected "Начать" "Текст" "Help" "Настройки" "Стиль", ExtensionLayout.tryReadLocalized "ru" translatedAction)
+    Assert.Equal(expected "Send" "Message" "Instructions" "Options" "Style", ExtensionLayout.tryReadLocalized "en" translatedAction)
+
+[<Fact>]
+let ``localized ui requires original text and validates even inactive translations`` () =
+    let ui = translatedAction.Ui
+    for invalid in [ ui.Replace("\"submit\":\"Go\",", "")
+                     ui.Replace("\"Начать\"", "null")
+                     ui.Replace("Текст", "")
+                     ui.Replace("Instructions", "Invalid\\ncaption")
+                     ui.Replace("Настройки", String('я', 161))
+                     ui.Replace("\"Style\"", """{"type":"script"}""") ] do
+        let action = { translatedAction with Ui = invalid }
+        Assert.True((ExtensionLayout.tryRead action).IsNone)
+        Assert.True((ExtensionLayout.tryReadLocalized "en" action).IsNone)
+        Assert.True((ExtensionLayout.tryReadLocalized "ru" action).IsNone)
+
 [<Fact>]
 let ``chat context keeps the newest complete turns that fit a stream request`` () =
     let body = ExtensionLayout.withHistory """{"prompt":"Привет"}""" ["old",String('ю', 9000); "q","answer"]

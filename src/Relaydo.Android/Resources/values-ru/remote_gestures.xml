@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="remote_gestures_label">Relaydo · Управление экраном</string>
+    <string name="remote_gestures_description">Передаёт касания, свайпы, системные кнопки и ввод текста с сопряжённого устройства во время подтверждённого вами сеанса управления. Остановить сеанс можно в уведомлении Relaydo.</string>
+</resources>

@@ -1,5 +1,6 @@
 namespace Relaydo.ViewModels
 
+open Relaydo
 open System
 open System.Collections.ObjectModel
 open System.IO
@@ -15,7 +16,7 @@ type TransferItemViewModel(id: Guid, cancel: Guid -> Task, reveal: string -> uni
     let mutable peerName = ""
     let mutable lastBytes = 0L
     let mutable lastTime = DateTimeOffset.Now
-    let mutable speed = ""
+    let mutable speed = 0L
 
     let cancelCommand = AsyncRelayCommand(fun () -> cancel id)
     let openCommand =
@@ -31,11 +32,11 @@ type TransferItemViewModel(id: Guid, cancel: Guid -> Task, reveal: string -> uni
         let elapsed = (now - lastTime).TotalSeconds
         if next.State = Running && elapsed >= 1.0 then
             let rate = float (next.DoneBytes - lastBytes) / elapsed
-            speed <- if rate > 0.0 then $"{Format.bytes (int64 rate)}/с" else ""
+            speed <- max 0L (int64 rate)
             lastBytes <- next.DoneBytes
             lastTime <- now
         elif next.State <> Running then
-            speed <- ""
+            speed <- 0L
             lastBytes <- next.DoneBytes
         info <- Some next
         peerName <- name
@@ -49,13 +50,13 @@ type TransferItemViewModel(id: Guid, cancel: Guid -> Task, reveal: string -> uni
               nameof this.CanOpen ] do
             this.Notify p
 
-    member _.Title = info |> Option.map (fun i -> i.Title) |> Option.defaultValue ""
+    member _.Title = info |> Option.map Format.transferTitle |> Option.defaultValue ""
 
     member _.Subtitle =
         match info with
         | Some i ->
             let arrow = if i.Direction = Sending then $"→ {peerName}" else $"← {peerName}"
-            let files = if i.FileCount = 1 then "1 файл" else $"{i.FileCount} файлов"
+            let files = Format.fileCount i.FileCount
             $"{arrow} · {files} · {Format.bytes i.TotalBytes}"
         | None -> ""
 
@@ -67,19 +68,21 @@ type TransferItemViewModel(id: Guid, cancel: Guid -> Task, reveal: string -> uni
 
     member _.ProgressText =
         match info with
-        | Some i -> $"{Format.bytes i.DoneBytes} из {Format.bytes i.TotalBytes}" + (if speed = "" then "" else $" · {speed}")
+        | Some i ->
+            let progress = Format.bytes i.DoneBytes + Locale.Text(" из ", " of ") + Format.bytes i.TotalBytes
+            if speed > 0L then progress + $" · {Format.bytes speed}" + Locale.Text("/с", "/s") else progress
         | None -> ""
 
     member _.StateText =
         match info with
         | Some i ->
             match i.State with
-            | Waiting when i.DoneBytes > 0L -> "прервано, продолжится при подключении"
-            | Waiting -> "ждёт устройство"
-            | Running -> "идёт"
-            | Completed -> "готово"
-            | Failed reason -> $"ошибка: {reason}"
-            | Cancelled -> "отменено"
+            | Waiting when i.DoneBytes > 0L -> (Locale.Text("прервано, продолжится при подключении", "paused, will resume when connected"))
+            | Waiting -> (Locale.Text("ждёт устройство", "waiting for device"))
+            | Running -> (Locale.Text("идёт", "in progress"))
+            | Completed -> (Locale.Text("готово", "complete"))
+            | Failed reason -> (Locale.Text($"ошибка: {LocalText.error reason}", $"error: {LocalText.error reason}"))
+            | Cancelled -> (Locale.Text("отменено", "canceled"))
         | None -> ""
 
     member _.CanCancel =
@@ -176,14 +179,14 @@ type SharedFolderItemViewModel(folder: SharedFolder, store: SharedFolderStore, r
                 let root = Path.Combine(runtime.Platform.AppDataDirectory, "shared-imports")
                 match Directory.GetParent folder.Path with
                 | NonNull parent when Path.GetDirectoryName(parent.FullName) = root && fst (Guid.TryParseExact(parent.Name, "N")) ->
-                    try parent.Delete(true) with ex -> report ex.Message
+                    try parent.Delete(true) with ex -> report (LocalText.error ex.Message)
                 | _ -> ()
             | _ -> ())
     let openCommand = RelayCommand(fun () -> reveal folder.Path)
 
     let apply change =
         try change ()
-        with ex -> report ex.Message
+        with ex -> report (LocalText.error ex.Message)
         store.TryFind folder.Id |> Option.iter this.Update
 
     member _.Name = current.Name
@@ -214,11 +217,11 @@ type SharedFolderItemViewModel(folder: SharedFolder, store: SharedFolderStore, r
     member _.AudienceText =
         let visible = audience |> List.filter (fun peer -> FolderAccess.canRead peer current)
         match current.Access, visible with
-        | _, [] -> "Доступ никому не открыт"
-        | FolderAccess.AllPaired, _ -> "Доступ всем сопряжённым устройствам"
+        | _, [] -> (Locale.Text("Доступ никому не открыт", "No devices have access"))
+        | FolderAccess.AllPaired, _ -> (Locale.Text("Доступ всем сопряжённым устройствам", "All paired devices have access"))
         | _, peers ->
             let names = peers |> List.map (fun peer -> $"{peer.Name} ({Format.shortId peer.DeviceId})") |> String.concat ", "
-            $"Доступ открыт: {names}"
+            (Locale.Text($"Доступ открыт: {names}", $"Shared with {names}"))
     member _.Devices = devices
     member _.RemoveCommand = removeCommand
     member _.OpenCommand = openCommand
@@ -285,13 +288,13 @@ type SharedFoldersViewModel(runtime: AppRuntime, store: SharedFolderStore, ui: u
             match ui () with
             | null -> ()
             | services ->
-                match! services.PickFolderAsync("Папка, которую увидят ваши устройства", true) with
+                match! services.PickFolderAsync((Locale.Text("Папка, которую увидят ваши устройства", "Choose a folder to share with your devices")), true) with
                 | Some path ->
                     try
                         let f = store.Add path
-                        report $"Выберите, кому открыть папку «{f.Name}»"
+                        report (Locale.Text($"Выберите, кому открыть папку «{f.Name}»", $"Choose which devices can access “{f.Name}”"))
                     with ex ->
-                        report ex.Message
+                        report (LocalText.error ex.Message)
                 | None -> ()
         }
 
@@ -300,7 +303,7 @@ type SharedFoldersViewModel(runtime: AppRuntime, store: SharedFolderStore, ui: u
             match ui () with
             | null -> ()
             | services ->
-                match! services.PickFolderAsync("Куда сохранять полученные файлы", false) with
+                match! services.PickFolderAsync((Locale.Text("Куда сохранять полученные файлы", "Choose where to save received files")), false) with
                 | Some path ->
                     runtime.Settings.SetString(SettingKeys.ReceiveDirectory, path)
                     this.Notify(nameof this.ReceiveDirectory)

@@ -6,16 +6,23 @@ open System.IO
 open System.Threading
 open System.Threading.Tasks
 open Avalonia
+open Avalonia.Automation
 open Avalonia.Controls
 open Avalonia.Controls.Primitives
 open Avalonia.Layout
 open Avalonia.Media
 open Avalonia.Media.Imaging
+open Relaydo
 open Relaydo.Core
 open Relaydo.ViewModels
 open SkiaSharp
 
 module internal RemoteDesktopPage =
+    let private tr ru en = Locale.Text(ru, en)
+    let private label (control: Control) (caption: string) =
+        AutomationProperties.SetName(control, caption)
+        ToolTip.SetTip(control, caption)
+
     let private decode (bytes: byte[]) =
         // Inspect the encoded dimensions before allocating the full bitmap.
         use data = SKData.CreateCopy bytes
@@ -23,7 +30,7 @@ module internal RemoteDesktopPage =
         if isNull codec || codec.EncodedFormat <> SKEncodedImageFormat.Jpeg ||
            codec.Info.Width > 1920 || codec.Info.Height > 1920 || codec.Info.Width * codec.Info.Height > 1920*1080 ||
            codec.Info.Width <= 0 || codec.Info.Height <= 0 then
-            invalidOp "Получен некорректный кадр"
+            invalidOp (tr "Получен некорректный кадр" "Invalid video frame")
         use input = new MemoryStream(bytes, false)
         new Bitmap(input)
 
@@ -38,8 +45,9 @@ module internal RemoteDesktopPage =
 
     let create (service: RemoteDesktopService) (peer: DeviceViewModel) control (close: unit -> unit) =
         let options = DesktopOptions(enum<DesktopQuality> peer.Quality, peer.CanListen && peer.Listen)
-        let page = Grid(RowDefinitions = RowDefinitions("Auto,*,Auto,Auto"), RowSpacing = 8.)
-        let header = Grid(ColumnDefinitions = ColumnDefinitions("*,Auto"), ColumnSpacing = 10.)
+        let page = Grid(RowDefinitions = RowDefinitions("Auto,*,Auto,Auto"), RowSpacing = 8., Margin = Thickness(14.,10.))
+        let header = Grid(ColumnDefinitions = ColumnDefinitions("*,Auto,Auto"), RowDefinitions = RowDefinitions("Auto,Auto"),
+                          ColumnSpacing = 8.)
         let titles = StackPanel(VerticalAlignment = VerticalAlignment.Center, Spacing = 2.)
         let deviceTitle = TextBlock(Text = peer.Name, FontSize = 18., FontWeight = FontWeight.SemiBold,
                                     TextTrimming = TextTrimming.CharacterEllipsis)
@@ -48,47 +56,56 @@ module internal RemoteDesktopPage =
             if e.PropertyName = nameof peer.Name then deviceTitle.Text <- peer.Name)
         let phone = peer.IsPhoneHost
         let subtitle =
-            if not control then "Remote Desktop · Только просмотр"
-            elif OperatingSystem.IsAndroid() then "Два пальца · масштаб и перемещение"
-            else "Ctrl + колесо · масштаб   /   Ctrl + Alt + F12 · вернуть клавиатуру"
-        let hint = TextBlock(Text = subtitle, FontSize = 12., Opacity = 0.75, TextWrapping = TextWrapping.Wrap)
+            if not control then tr "Только просмотр" "View only"
+            elif OperatingSystem.IsAndroid() then tr "Два пальца для масштаба и перемещения" "Pinch to zoom or pan"
+            else tr "Ctrl + колесо для масштаба" "Ctrl + wheel to zoom"
+        let hint = TextBlock(Text = subtitle, FontSize = 12., TextWrapping = TextWrapping.Wrap, MaxLines = 2,
+                             TextTrimming = TextTrimming.CharacterEllipsis)
+        hint.Classes.Add "muted"
         titles.Children.Add hint
-        let media = StackPanel(Orientation = Orientation.Horizontal, Spacing = 6.)
-        let modes = [| "Авто"; "Full HD"; "HD"; "Экономия" |]
-        let quality = Button(Content = modes[peer.Quality], MinHeight = 32., IsVisible = service.Adaptive peer.DeviceId)
-        quality.Click.Add(fun _ ->
-            peer.Quality <- (peer.Quality + 1) % modes.Length
-            options.Quality <- enum<DesktopQuality> peer.Quality
-            quality.Content <- modes[peer.Quality])
-        ToolTip.SetTip(quality,"Сменить качество изображения")
-        let sound = Button(Content = "Звук вкл.", IsVisible = options.Audio, MinHeight = 32.)
+        let media = StackPanel(Orientation = Orientation.Horizontal, Spacing = 7., VerticalAlignment = VerticalAlignment.Center)
+        let modes = [| tr "Авто" "Auto"; "Full HD"; "HD"; tr "Экономия" "Data saver" |]
+        let quality = ComboBox(ItemsSource = modes, SelectedIndex = peer.Quality, MinHeight = 40., Width = 136.,
+                               IsVisible = service.Adaptive peer.DeviceId)
+        quality.SelectionChanged.Add(fun _ ->
+            if quality.SelectedIndex >= 0 then
+                peer.Quality <- quality.SelectedIndex
+                options.Quality <- enum<DesktopQuality> peer.Quality)
+        label quality (tr "Качество изображения" "Video quality")
+        let soundOn = tr "Звук вкл." "Audio on"
+        let sound = Button(Content = soundOn, IsVisible = options.Audio, MinHeight = 40.)
         sound.Click.Add(fun _ ->
             options.Muted <- not options.Muted
-            sound.Content <- if options.Muted then "Без звука" else "Звук вкл.")
+            sound.Content <- if options.Muted then tr "Без звука" "Muted" else soundOn)
+        ToolTip.SetTip(sound, tr "Включить или выключить звук" "Mute or unmute audio")
         media.Children.Add quality
         media.Children.Add sound
         media.IsVisible <- false
-        titles.Children.Add media
-        let leave = Button(Content = "Отмена", MinHeight = 42.)
+        let leave = Button(Content = tr "Отмена" "Cancel", MinHeight = 42.)
+        leave.Classes.Add "danger"
         leave.Click.Add(fun _ -> close ())
-        Grid.SetColumn(leave, 1)
+        Grid.SetColumn(leave, 2)
         header.Children.Add titles
+        header.Children.Add media
         header.Children.Add leave
         page.Children.Add header
 
-        let canvas = Grid(Background = SolidColorBrush(Color.Parse "#0D1424"))
+        let canvas = Grid(Background = SolidColorBrush(Color.Parse "#0D1016"))
         let viewport = DesktopViewport()
         let pan = Canvas(ClipToBounds = true)
         let image = Image(Stretch = Stretch.Fill,IsHitTestVisible = false)
         let surface = Border(Background = Brushes.Transparent)
         pan.Children.Add image
-        let notice = StackPanel(Spacing = 14., Margin = Thickness 22., VerticalAlignment = VerticalAlignment.Center,
-                                HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 380.)
-        let progress = ProgressBar(IsIndeterminate = true, Width = 128., Height = 4.)
-        let message = TextBlock(Text = (if control then "Запрос управления отправлен" else "Запрос просмотра отправлен"), TextWrapping = TextWrapping.Wrap,
-                                TextAlignment = TextAlignment.Center, Foreground = Brushes.White, FontSize = 17.)
-        notice.Children.Add progress
+        let notice = StackPanel(Spacing = 14., Margin = Thickness 18., VerticalAlignment = VerticalAlignment.Center,
+                                HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 390.)
+        let progress = ProgressBar(IsIndeterminate = true, Width = 148., Height = 4., HorizontalAlignment = HorizontalAlignment.Center)
+        let waiting =
+            if control then tr "Запрос управления отправлен" "Control requested"
+            else tr "Запрос просмотра отправлен" "Viewing requested"
+        let message = TextBlock(Text = waiting, TextWrapping = TextWrapping.Wrap,
+                                TextAlignment = TextAlignment.Center, Foreground = Brushes.White, FontSize = 17., FontWeight = FontWeight.Medium)
         notice.Children.Add message
+        notice.Children.Add progress
         canvas.Children.Add pan
         canvas.Children.Add surface
         canvas.Children.Add notice
@@ -96,28 +113,51 @@ module internal RemoteDesktopPage =
         page.Children.Add canvas
 
         let tools = StackPanel(Spacing = 6., IsVisible = false)
-        Grid.SetRow(tools,2)
-        page.Children.Add tools
-        let footer = Grid(ColumnDefinitions = ColumnDefinitions("*,Auto"), ColumnSpacing = 6.)
-        let actions = StackPanel(Orientation = Orientation.Horizontal, Spacing = 4.,VerticalAlignment = VerticalAlignment.Center)
-        let button (label: string) =
-            let b = Button(Content = label, MinHeight = 36., MinWidth = 34., Padding = Thickness(8.,4.),
+        let drawer = ScrollViewer(Content = tools, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled)
+        Grid.SetRow(drawer,2)
+        page.Children.Add drawer
+        let footer = Grid(ColumnDefinitions = ColumnDefinitions("*,Auto"), RowDefinitions = RowDefinitions("Auto,Auto"), ColumnSpacing = 6.)
+        let actions = StackPanel(Orientation = Orientation.Horizontal, Spacing = 5., VerticalAlignment = VerticalAlignment.Center)
+        let button (caption: string) =
+            let b = Button(Content = caption, MinHeight = 40., MinWidth = 40., Padding = Thickness(9.,5.),
                            HorizontalContentAlignment = HorizontalAlignment.Center)
             actions.Children.Add b
             b
-        let keyboard = button "⌨"
+        let keyboard = button ""
+        keyboard.Content <- PathIcon(Width = 20., Height = 16., Data = StreamGeometry.Parse(
+            "M1 3H23V21H1ZM3 5V19H21V5ZM5 7H7V9H5ZM9 7H11V9H9ZM13 7H15V9H13ZM17 7H19V9H17ZM5 11H7V13H5ZM9 11H11V13H9ZM13 11H15V13H13ZM17 11H19V13H17ZM7 15H17V17H7Z"))
         keyboard.IsVisible <- false
-        ToolTip.SetTip(keyboard,"Системные клавиши и ввод текста")
+        label keyboard (tr "Системные клавиши и ввод текста" "System keys and text input")
         keyboard.Click.Add(fun _ -> tools.IsVisible <- not tools.IsVisible)
         let status = TextBlock(Text = peer.StatusText, VerticalAlignment = VerticalAlignment.Center,
-                               FontSize = 12., TextWrapping = TextWrapping.Wrap)
+                               FontSize = 12., TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap)
+        status.Classes.Add "muted"
         let minus = button "−"
         let zoom = button "100%"
         let plus = button "+"
         let actual = button "1:1"
-        ToolTip.SetTip(zoom,"Вписать экран")
-        ToolTip.SetTip(actual,"Исходный размер")
+        label minus (tr "Уменьшить" "Zoom out")
+        label plus (tr "Увеличить" "Zoom in")
+        ToolTip.SetTip(zoom, tr "Вписать экран" "Fit to window")
+        label actual (tr "Исходный размер" "Actual size")
         actions.IsVisible <- false
+        let arrange (size: Size) =
+            let stacked = size.Width < 600.
+            Grid.SetColumn(media, if stacked then 0 else 1)
+            Grid.SetColumnSpan(media, if stacked then 3 else 1)
+            Grid.SetRow(media, if stacked then 1 else 0)
+            media.Margin <- if stacked then Thickness(0.,6.,0.,0.) else Thickness 0.
+            hint.IsVisible <- size.Height > 350. || not stacked
+            Grid.SetColumn(actions, if stacked then 0 else 1)
+            Grid.SetColumnSpan(actions, if stacked then 2 else 1)
+            Grid.SetRow(actions, if stacked then 1 else 0)
+            actions.HorizontalAlignment <- if stacked then HorizontalAlignment.Center else HorizontalAlignment.Right
+            Grid.SetColumnSpan(status, if stacked then 2 else 1)
+            status.HorizontalAlignment <- if stacked then HorizontalAlignment.Center else HorizontalAlignment.Left
+            status.Margin <- if stacked then Thickness(0.,0.,0.,5.) else Thickness 0.
+            drawer.MaxHeight <- Math.Clamp(size.Height * 0.35, 75., 236.)
+        arrange (Size(360.,720.))
+        page.SizeChanged.Add(fun e -> arrange e.NewSize)
         let mutable bitmap: Bitmap option = None
         let layout () =
             image.Width <- viewport.Width
@@ -142,7 +182,6 @@ module internal RemoteDesktopPage =
         plus.Click.Add(fun _ -> change (fun () -> viewport.SetZoom(viewport.Zoom*1.5)))
         zoom.Click.Add(fun _ -> change (fun () -> viewport.SetZoom(1.)))
         actual.Click.Add(fun _ -> change viewport.ActualSize)
-        Grid.SetColumn(actions,1)
         footer.Children.Add status
         footer.Children.Add actions
         Grid.SetRow(footer, 3)
@@ -181,18 +220,19 @@ module internal RemoteDesktopPage =
                         input <- Some (DesktopGestures.attach service surface viewport layout tools leave hint phone controller)
                     previous |> Option.iter _.Dispose()
                     notice.IsVisible <- false
-                    leave.Content <- "Завершить"
+                    if previous.IsNone then leave.Content <- tr "Завершить" "End session"
                     if not clock.IsRunning then clock.Start()
                     frames <- frames + 1
                     if frames = 1 || clock.ElapsedMilliseconds >= 1000L then
                         if options.AudioFailed then
-                            sound.Content <- "Звук недоступен"
+                            sound.Content <- tr "Нет звука" "No audio"
                             sound.IsEnabled <- false
-                        let transport = if frame.Video then "H.264 · GPU" elif frame.Reliable then "JPEG · TCP" else "JPEG · UDP"
+                        let transport = if frame.Video then "H.264" elif frame.Reliable then "JPEG · TCP" else "JPEG · UDP"
                         let resolution = $"{next.PixelSize.Width} × {next.PixelSize.Height}"
                         if clock.ElapsedMilliseconds >= 1000L then
                             let fps = float frames / clock.Elapsed.TotalSeconds
-                            status.Text <- $"{resolution}  ·  {fps:F1} к/с  ·  {transport}"
+                            let units = tr "к/с" "fps"
+                            status.Text <- $"{resolution}  ·  {fps:F1} {units}  ·  {transport}"
                             frames <- 0
                             clock.Restart()
                         elif previous.IsNone then status.Text <- $"{resolution}  ·  {transport}"
@@ -202,26 +242,27 @@ module internal RemoteDesktopPage =
                 started <- true
                 attached <- true
                 task {
-                    let mutable reason = "Просмотр завершён"
+                    let mutable reason = tr "Сеанс завершён" "Session ended"
                     try
                         do! service.ConnectAsync(peer.DeviceId, control, options, ready, display, stop.Token)
                     with
                     | :? OperationCanceledException -> ()
-                    | :? TimeoutException -> reason <- "Устройство не ответило вовремя"
-                    | ex -> reason <- ex.Message
+                    | :? TimeoutException -> reason <- tr "Устройство не ответило вовремя" "The device did not respond in time"
+                    | ex -> reason <- LocalText.error ex.Message
                     clear ()
                     if attached then
                         keyboard.IsVisible <- false
                         tools.IsVisible <- false
                         media.IsVisible <- false
                         actions.IsVisible <- false
-                        leave.Content <- "Назад"
+                        leave.Classes.Remove "danger" |> ignore
+                        leave.Content <- tr "Назад" "Back"
                         pan.IsVisible <- false
                         notice.IsVisible <- true
                         message.Text <- reason
                         progress.IsVisible <- false
                         zoom.IsVisible <- false
-                        status.Text <- "Нет активного сеанса"
+                        status.Text <- tr "Нет активного сеанса" "No active session"
                 } |> ignore)
         page.DetachedFromVisualTree.Add(fun _ ->
             titleUpdates.Dispose()

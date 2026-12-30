@@ -458,6 +458,9 @@ let ``unpaired devices pair by link through a permitted relay`` () =
         Assert.True(c.Node.Peers.TryFind(a.Id).IsSome)
         Assert.True((a.Node.TryGetSession c.Id).Value.IsRelayed)
         Assert.True((c.Node.TryGetSession a.Id).Value.IsRelayed)
+        Assert.Equal<string option>(Some b.Id, (a.Node.TryGetSession c.Id).Value.RelayDeviceId)
+        Assert.Equal<string option>(Some b.Id, (c.Node.TryGetSession a.Id).Value.RelayDeviceId)
+        Assert.True((a.Node.TryGetSession b.Id).Value.RelayDeviceId.IsNone)
         Assert.True(c.Node.CurrentOffer.IsNone)
         let payload = [| 10uy; 20uy |]
         let! response = a.Node.CallAsync(c.Id, "sys.ping", payload)
@@ -521,9 +524,42 @@ let ``shared devices require publication and pair in either direction with expli
         Assert.True(a.Node.Peers.TryFind(c.Id).IsSome)
         Assert.True((a.Node.TryGetSession c.Id).Value.IsRelayed)
         Assert.True((c.Node.TryGetSession a.Id).Value.IsRelayed)
+        Assert.Equal<string option>(Some b.Id, (a.Node.TryGetSession c.Id).Value.RelayDeviceId)
+        Assert.Equal<string option>(Some b.Id, (c.Node.TryGetSession a.Id).Value.RelayDeviceId)
+        Assert.True((a.Node.TryGetSession b.Id).Value.RelayDeviceId.IsNone)
         Assert.Empty a.Node.RelayPairingRequests
         let! afterPairing = c.Node.ListRelayedDevicesAsync()
         Assert.Empty afterPairing
         let! reply = a.Node.CallAsync(c.Id, "sys.ping", [| 7uy |])
         Assert.Equal<byte>([| 7uy |], reply)
+    }
+
+[<Theory>]
+[<InlineData(true)>]
+[<InlineData(false)>]
+let ``mobile standby keeps sessions but waits to retry until enabled or visible`` (resume: bool) =
+    task {
+        use dirA = new TestDirectory()
+        use dirB = new TestDirectory()
+        use! a = started (new TestNode(dirA.Path, "A"))
+        use! b = started (new TestNode(dirB.Path, "B"))
+        let! _ = pairByCode a b
+        let port = a.Node.ListenPort
+        b.Node.SetBackgroundMode(true, false)
+        b.Node.SetBackgroundMode(true, false)
+        let! _ = b.Node.PingAsync a.Id
+        do! (a :> IAsyncDisposable).DisposeAsync()
+        do! waitUntil "disconnected" (TimeSpan.FromSeconds 5.) (fun () -> b.Node.TryGetSession(a.Id).IsNone)
+        // Neither endpoint may initiate a new connection during standby, even
+        // when the application is recreated or a network-change event wakes it.
+        use! again = Task.FromResult(new TestNode(dirA.Path, "A", port = port))
+        again.Node.SetBackgroundMode(true, false)
+        do! again.StartAsync()
+        b.Node.ReconnectNow()
+        do! Task.Delay 700
+        Assert.True(b.Node.TryGetSession(a.Id).IsNone)
+        b.Node.SetBackgroundMode(not resume, not resume)
+        do! waitUntil "resumed" (TimeSpan.FromSeconds 5.) (fun () -> b.Node.Status a.Id = Online)
+        let! _ = b.Node.PingAsync a.Id
+        return ()
     }

@@ -7,10 +7,14 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <AvaloniaResource Include="Assets\**" />
+    <AvaloniaResource Include="Assets\**" Exclude="Assets\avalonia-logo.ico" />
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="Strings.fs" />
+    <Compile Include="Locale.fs" />
+    <Compile Include="BackgroundMode.fs" />
+    <Compile Include="ViewModels\LocalText.fs" />
     <Compile Include="ViewModels\ViewModelBase.fs" />
     <Compile Include="ViewModels\Format.fs" />
     <Compile Include="ViewModels\ClipboardImages.fs" />
@@ -18,6 +22,8 @@
     <Compile Include="ViewModels\DeviceItems.fs" />
     <Compile Include="ViewModels\DeviceViewModel.fs" />
     <Compile Include="ViewModels\TransferViewModels.fs" />
+    <Compile Include="ViewModels\DeviceDirectory.fs" />
+    <Compile Include="ViewModels\Applications.fs" />
     <Compile Include="ViewModels\MainViewModel.fs" />
     <Compile Include="Views\ClipboardAdapter.fs" />
     <Compile Include="Views\MobileDocuments.fs" />

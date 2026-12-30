@@ -10,791 +10,1094 @@
     <Design.DataContext>
         <vm:MainViewModel />
     </Design.DataContext>
-
-    <UserControl.Styles>
-        <Style Selector="TabItem">
-            <Setter Property="FontSize" Value="15" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Padding" Value="12,12" />
-        </Style>
-        <Style Selector="Border.card">
-            <Setter Property="Background" Value="{DynamicResource SheetBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="16" />
-            <Setter Property="Padding" Value="16" />
-        </Style>
-        <Style Selector="TextBlock.section">
-            <Setter Property="FontSize" Value="17" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-            <Setter Property="Margin" Value="0,8,0,0" />
-        </Style>
-        <Style Selector="TextBlock.muted">
-            <Setter Property="Opacity" Value="0.65" />
-            <Setter Property="TextWrapping" Value="Wrap" />
-        </Style>
-        <Style Selector="Border.badge">
-            <Setter Property="Background" Value="{DynamicResource SystemAccentColor}" />
-            <Setter Property="CornerRadius" Value="9" />
-            <Setter Property="Padding" Value="7,1" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-        </Style>
-        <Style Selector="Border.bubble">
-            <Setter Property="CornerRadius" Value="10" />
-            <Setter Property="Padding" Value="14,10" />
-            <Setter Property="Margin" Value="0,3" />
-            <Setter Property="MaxWidth" Value="460" />
-            <Setter Property="HorizontalAlignment" Value="Left" />
-            <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundBaseLowBrush}" />
-        </Style>
-        <Style Selector="Border.bubble.out">
-            <Setter Property="HorizontalAlignment" Value="Right" />
-            <Setter Property="Background" Value="{DynamicResource ReplyBrush}" />
-        </Style>
-        <Style Selector="TabControl.phone /template/ ItemsPresenter">
-            <Setter Property="IsVisible" Value="False" />
-        </Style>
-        <Style Selector="DockPanel.phone Border.card">
-            <Setter Property="Background" Value="{DynamicResource SystemControlBackgroundAltHighBrush}" />
-            <Setter Property="CornerRadius" Value="16" />
-            <Setter Property="Padding" Value="16" />
-        </Style>
-        <Style Selector="DockPanel.phone Button">
-            <Setter Property="MinHeight" Value="42" />
-            <Setter Property="CornerRadius" Value="10" />
-            <Setter Property="Padding" Value="12,7" />
-        </Style>
-        <Style Selector="DockPanel.phone TextBox">
-            <Setter Property="MinHeight" Value="44" />
-            <Setter Property="CornerRadius" Value="9" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
-        </Style>
-        <Style Selector="DockPanel.phone TabItem">
-            <Setter Property="FontSize" Value="15" />
-            <Setter Property="Padding" Value="10,8" />
-        </Style>
-        <Style Selector="Border.hero">
-            <Setter Property="Background">
-                <LinearGradientBrush StartPoint="0%,0%" EndPoint="100%,80%">
-                    <GradientStop Color="#1C3276" Offset="0"/>
-                    <GradientStop Color="#375BD0" Offset="0.7"/>
-                    <GradientStop Color="#4778DB" Offset="1"/>
-                </LinearGradientBrush>
-            </Setter>
-            <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="Padding" Value="22"/>
-        </Style>
-        <Style Selector="Border.hero TextBlock">
-            <Setter Property="Foreground" Value="White"/>
-            <Setter Property="Opacity" Value="0.94"/>
-        </Style>
-    </UserControl.Styles>
-
     <Grid Background="{DynamicResource CanvasBrush}">
-    <DockPanel x:Name="Shell">
-        <Border DockPanel.Dock="Top" IsVisible="{OnPlatform Default=True, Android=False, iOS=False}" Background="{DynamicResource SheetBrush}" Padding="18,12" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,0,1">
-            <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10">
-                <Border Background="#3658CC" CornerRadius="10" Width="34" Height="34">
-                    <PathIcon Width="22" Height="22" Foreground="White" Data="M2,6 L12,0 L22,6 L12,12 Z M2,10 L12,16 L22,10 L22,14 L12,20 L2,14 Z"/>
-                </Border>
-                <TextBlock Grid.Column="1" Text="Relaydo" FontSize="20" FontWeight="Bold" VerticalAlignment="Center"/>
-                <TextBlock Grid.Column="2" Text="{Binding NetworkText}" TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" VerticalAlignment="Center" Classes="muted"/>
+      <DockPanel x:Name="Shell">
+        <Border x:Name="Rail" DockPanel.Dock="Left" Background="{DynamicResource RailBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0" Width="220" Padding="14,24,14,16">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="11" Margin="10,1,0,34">
+                    <Image Width="37" Height="37" Source="avares://Relaydo.UI/Assets/Icon.png" RenderOptions.BitmapInterpolationMode="HighQuality" />
+                    <TextBlock Text="Relaydo" FontSize="23" FontWeight="Bold" LetterSpacing="-0.7" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Spacing="4">
+                    <Button x:Name="Star" Classes="side" ToolTip.Tip="{DynamicResource L.Github}">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Width="157">
+                            <Viewbox Width="21" Height="21" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.star}" /></Viewbox>
+                            <TextBlock Grid.Column="1" Text="{DynamicResource L.Star}" VerticalAlignment="Center" />
+                            <Border Grid.Column="2"><Viewbox Width="15" Height="15" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.external}" /></Viewbox></Border>
+                        </Grid>
+                    </Button>
+                    <Button x:Name="Nav6" Classes="side" AutomationProperties.Name="{DynamicResource L.Settings}">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <Viewbox Width="21" Height="21" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.settings}" /></Viewbox>
+                            <TextBlock Text="{DynamicResource L.Settings}" MaxWidth="142" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Border Background="{DynamicResource LineBrush}" Height="1" Margin="6,12,6,9" />
+                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="14,3,7,5">
+                        <Grid>
+                            <Ellipse Width="8" Height="8" Fill="{DynamicResource SuccessBrush}" IsVisible="{Binding IsListening}"/>
+                            <Ellipse Width="8" Height="8" Fill="{DynamicResource MutedBrush}" IsVisible="{Binding !IsListening}"/>
+                        </Grid>
+                        <TextBlock Grid.Column="1" Text="{Binding NetworkText}" Classes="detail" />
+                    </Grid>
+                </StackPanel>
+                <ScrollViewer>
+                    <StackPanel Spacing="5">
+                        <Button x:Name="Nav0" Classes="side" AutomationProperties.Name="{DynamicResource L.Devices}">
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <Grid><Viewbox Width="21" Height="21" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.devices}" /></Viewbox><Ellipse Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-3,0" Fill="{DynamicResource AccentBrush}" IsVisible="{Binding HasRelayRequests}"/></Grid>
+                                <TextBlock Text="{DynamicResource L.Devices}" MaxWidth="142" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="Nav2" Classes="side" IsVisible="{Binding HasFileSection}" AutomationProperties.Name="{DynamicResource L.FileSection}">
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <Grid><Viewbox Width="21" Height="21" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.folder}" /></Viewbox><Ellipse Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-3,0" Fill="{DynamicResource AccentBrush}" IsVisible="{Binding HasActiveTransfers}"/></Grid>
+                                <TextBlock Text="{DynamicResource L.FileSection}" MaxWidth="142" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="Nav5" Classes="side" AutomationProperties.Name="{DynamicResource L.Apps}">
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <Viewbox Width="21" Height="21" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.apps}" /></Viewbox>
+                                <TextBlock Text="{DynamicResource L.Apps}" MaxWidth="142" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="Nav4" Classes="side" AutomationProperties.Name="{DynamicResource L.Plugins}">
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <Viewbox Width="21" Height="21" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.plugin}" /></Viewbox>
+                                <TextBlock Text="{DynamicResource L.Plugins}" MaxWidth="142" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
+        </Border>
+        <Border DockPanel.Dock="Bottom" x:Name="BottomBar" IsVisible="False" Background="{DynamicResource RailBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,1,0,0" Padding="5,7,5,8">
+            <UniformGrid Rows="1">
+                <Button x:Name="Foot0" Classes="foot" AutomationProperties.Name="{DynamicResource L.Devices}">
+                    <StackPanel Classes="footItems">
+                        <Grid><Viewbox Width="22" Height="22" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.devices}" /></Viewbox><Ellipse Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-3,0" Fill="{DynamicResource AccentBrush}" IsVisible="{Binding HasRelayRequests}"/></Grid>
+                        <Viewbox StretchDirection="DownOnly" Stretch="Uniform"><TextBlock Text="{DynamicResource L.Devices}" Classes="tabLabel" HorizontalAlignment="Center" VerticalAlignment="Center" /></Viewbox>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="Foot2" Classes="foot" IsVisible="{Binding HasFileSection}" AutomationProperties.Name="{DynamicResource L.FileSection}">
+                    <StackPanel Classes="footItems">
+                        <Grid><Viewbox Width="22" Height="22" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.folder}" /></Viewbox><Ellipse Width="8" Height="8" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-3,0" Fill="{DynamicResource AccentBrush}" IsVisible="{Binding HasActiveTransfers}"/></Grid>
+                        <Viewbox StretchDirection="DownOnly" Stretch="Uniform"><TextBlock Text="{DynamicResource L.FileSection}" Classes="tabLabel" HorizontalAlignment="Center" VerticalAlignment="Center" /></Viewbox>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="Foot5" Classes="foot" AutomationProperties.Name="{DynamicResource L.Apps}">
+                    <StackPanel Classes="footItems">
+                        <Viewbox Width="22" Height="22" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.apps}" /></Viewbox>
+                        <Viewbox StretchDirection="DownOnly" Stretch="Uniform"><TextBlock Text="{DynamicResource L.Apps}" Classes="tabLabel" HorizontalAlignment="Center" VerticalAlignment="Center" /></Viewbox>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="Foot4" Classes="foot" AutomationProperties.Name="{DynamicResource L.Plugins}">
+                    <StackPanel Classes="footItems">
+                        <Viewbox Width="22" Height="22" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.plugin}" /></Viewbox>
+                        <Viewbox StretchDirection="DownOnly" Stretch="Uniform"><TextBlock Text="{DynamicResource L.Plugins}" Classes="tabLabel" HorizontalAlignment="Center" VerticalAlignment="Center" /></Viewbox>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="Foot6" Classes="foot" AutomationProperties.Name="{DynamicResource L.Settings}">
+                    <StackPanel Classes="footItems">
+                        <Viewbox Width="22" Height="22" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.settings}" /></Viewbox>
+                        <Viewbox StretchDirection="DownOnly" Stretch="Uniform"><TextBlock Text="{DynamicResource L.Settings}" Classes="tabLabel" HorizontalAlignment="Center" VerticalAlignment="Center" /></Viewbox>
+                    </StackPanel>
+                </Button>
+            </UniformGrid>
+        </Border>
+        <Grid x:Name="Header" DockPanel.Dock="Top" Margin="30,25,30,20" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+            <Image x:Name="SmallLogo" Width="33" Height="33" IsVisible="False" Source="avares://Relaydo.UI/Assets/Icon.png" RenderOptions.BitmapInterpolationMode="HighQuality"/>
+            <Button x:Name="Back" IsVisible="False" Classes="square subtle" AutomationProperties.Name="{DynamicResource L.Back}"><Viewbox Width="22" Height="22" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.back}" /></Viewbox></Button>
+            <TextBlock x:Name="Title" Grid.Column="1" Text="{DynamicResource L.Devices}" FontSize="28" LetterSpacing="-0.55" FontWeight="Bold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="9">
+                <Button x:Name="ReloadApps" IsVisible="False" Classes="square" Command="{Binding Apps.ReloadCommand}" ToolTip.Tip="{DynamicResource L.RefreshList}" AutomationProperties.Name="{DynamicResource L.RefreshList}">
+                    <Viewbox Width="18" Height="18"><Path Classes="glyph" Data="{StaticResource I.refresh}" /></Viewbox>
+                </Button>
+                <Button x:Name="Add" Classes="primary" Height="40" ToolTip.Tip="{DynamicResource L.AddDevice}" AutomationProperties.Name="{DynamicResource L.AddDevice}">
+                    <StackPanel Orientation="Horizontal" Spacing="7">
+                        <Viewbox Width="20" Height="20" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.add}" /></Viewbox>
+                        <TextBlock x:Name="AddLabel" Text="{DynamicResource L.AddDevice}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+            </StackPanel>
+        </Grid>
+        <Grid x:Name="Subnav" DockPanel.Dock="Top" Margin="30,0,30,16">
+            <Border x:Name="FileGroup" Classes="switcher" IsVisible="False">
+                <UniformGrid Rows="1">
+                    <Button x:Name="Activity" Classes="segment" Content="{Binding TransfersHeader}" />
+                    <Button x:Name="Shares" Classes="segment" Content="{DynamicResource L.Shared}" />
+                </UniformGrid>
+            </Border>
+            <Border x:Name="PluginGroup" Classes="switcher" IsVisible="False">
+                <UniformGrid Rows="1">
+                    <Button x:Name="Catalog" Classes="segment" Content="{DynamicResource L.Catalog}" />
+                    <Button x:Name="BuiltIn" Classes="segment" Content="{DynamicResource L.BuiltIn}" />
+                </UniformGrid>
+            </Border>
+        </Grid>
+        <Border DockPanel.Dock="Bottom" Background="{DynamicResource AccentSoftBrush}" CornerRadius="10" Margin="16,6,16,10" Padding="12,7"
+                IsVisible="{Binding StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                <SelectableTextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" FontSize="13" VerticalAlignment="Center" MaxHeight="90" />
+                <Button Grid.Column="1" Classes="subtle square" x:Name="Dismiss" AutomationProperties.Name="{DynamicResource L.Close}"><Viewbox Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.close}" /></Viewbox></Button>
             </Grid>
         </Border>
-        <Grid x:Name="PhoneHeader" DockPanel.Dock="Top" IsVisible="False" Margin="16,8,16,6"
-              ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-            <Border x:Name="PhoneLogo" CornerRadius="12" Background="#2455CC" Width="40" Height="40">
-                <TextBlock Text="R" FontWeight="Bold" FontSize="24" Foreground="White"
-                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-            </Border>
-            <Button x:Name="PhoneBack" IsVisible="False" Content="←" FontSize="20" AutomationProperties.Name="Назад" />
-            <TextBlock x:Name="PhoneTitle" Grid.Column="1" Text="Relaydo" FontSize="21" FontWeight="SemiBold"
-                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-            <Button x:Name="PhoneMenu" Grid.Column="2" Content="Меню" />
-        </Grid>
-        <WrapPanel x:Name="PhoneNavigation" DockPanel.Dock="Top" IsVisible="False"
-                   Margin="16,4,16,8" ItemSpacing="6" LineSpacing="6" />
-        <SelectableTextBlock DockPanel.Dock="Bottom" Text="{Binding StatusMessage}" TextWrapping="Wrap" FontWeight="SemiBold"
-                             Margin="16,6,16,10"
-                             IsVisible="{Binding StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-
-        <TabControl x:Name="Pages" SelectedIndex="{Binding SelectedTab}" Padding="0">
-
-            <!-- 0: devices and pairing -->
-            <TabItem Header="Устройства">
-                <ScrollViewer>
-                    <StackPanel Margin="16" Spacing="12" MaxWidth="800">
-
-                        <!-- This device -->
-                        <Border x:Name="ThisDevice" Classes="card hero">
-                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="6">
-                                <StackPanel>
-                                    <TextBlock Text="{Binding DeviceName}" FontSize="{OnPlatform Android=18, Default=22}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                    <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding TechnicalName, StringFormat='Системное имя · {0}'}" />
-                                </StackPanel>
-                                <TextBlock Grid.Column="1" Text="{Binding PlatformName}" Classes="muted" VerticalAlignment="Center" />
-                                <StackPanel Grid.Row="1" Grid.ColumnSpan="2" Orientation="Horizontal" Spacing="6">
-                                    <TextBlock Text="Код устройства" Classes="muted" />
-                                    <SelectableTextBlock Text="{Binding ShortId}" Foreground="White" FontFamily="monospace" FontWeight="SemiBold" />
-                                </StackPanel>
-                                <TextBlock Grid.Row="2" Grid.ColumnSpan="2" Text="{Binding NetworkText}" Classes="muted" IsVisible="{OnPlatform Default=False, Android=True, iOS=True}" />
-                                <Grid Grid.Row="3" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,6,0,0">
-                                    <Button x:Name="RenameDevice" Background="#EDF3FF" Foreground="#173365" Content="Изменить имя" />
-                                    <Button Grid.Column="1" x:Name="Star" Background="#EDF3FF" Foreground="#173365" Content="★  Star" ToolTip.Tip="Открыть Relaydo на GitHub" />
-                                </Grid>
-                                <StackPanel Grid.Row="4" Grid.ColumnSpan="2" x:Name="NameEditor" IsVisible="False" Spacing="6">
-                                    <TextBox x:Name="NewDeviceName" MaxLength="64" PlaceholderText="Пустое поле вернёт системное имя" />
-                                    <WrapPanel ItemSpacing="8">
-                                        <Button x:Name="SaveDeviceName" Classes="accent" Content="Сохранить" />
-                                        <Button x:Name="ResetDeviceName" Content="Сбросить" />
-                                    </WrapPanel>
-                                </StackPanel>
-                            </Grid>
-                        </Border>
-
-                        <StackPanel Spacing="8" IsVisible="{Binding HasLocalApps}">
-                            <TextBlock Classes="section" Text="Приложения на этом устройстве" />
-                            <ItemsControl ItemsSource="{Binding LocalApps}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:RemoteActionViewModel">
-                                        <Button Classes="openApp accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                                Padding="16,12" Margin="0,0,0,4">
-                                            <Grid ColumnDefinitions="*,Auto">
-                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" />
-                                                <TextBlock Grid.Column="1" Text="Открыть чат  →" />
-                                            </Grid>
-                                        </Button>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-
-                        <!-- Paired devices -->
-                        <Grid ColumnDefinitions="*,Auto">
-                            <TextBlock Text="Мои устройства" Classes="section" />
-                            <Button x:Name="Reconnect" Grid.Column="1" Content="Переподключить" Command="{Binding ReconnectCommand}" />
-                        </Grid>
-                        <TextBlock Text="Пока нет спаренных устройств. Покажите код на одном устройстве и введите его на другом."
-                                   Classes="muted" IsVisible="{Binding !HasPaired}" />
-                        <ItemsControl ItemsSource="{Binding PairedDevices}">
-                            <ItemsControl.ItemsPanel>
-                                <ItemsPanelTemplate>
-                                    <StackPanel Spacing="8" />
-                                </ItemsPanelTemplate>
-                            </ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="vm:PeerItemViewModel">
-                                    <Border Classes="card">
-                                        <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="4">
-                                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
-                                                <Ellipse Width="10" Height="10" VerticalAlignment="Center"
-                                                         Fill="#1CB68A" IsVisible="{Binding IsOnline}" />
-                                                <TextBlock Grid.Column="1" Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                            </Grid>
-                                            <TextBlock Grid.Column="1" Text="{Binding StatusText}" Classes="muted" />
-                                            <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Classes="muted" TextWrapping="Wrap">
-                                                <Run Text="{Binding Platform}" /><Run Text=" · код " /><Run Text="{Binding ShortId}" FontFamily="monospace" />
-                                            </TextBlock>
-                                            <TextBlock Grid.Row="2" Text="{Binding Detail}" Classes="muted" />
-                                            <WrapPanel Grid.Row="{OnPlatform Default=2, Android=3}" Grid.Column="{OnPlatform Default=1, Android=0}"
-                                                       Grid.ColumnSpan="{OnPlatform Default=1, Android=2}" ItemSpacing="6" LineSpacing="4">
-                                                <TextBlock Text="{Binding PingText}" VerticalAlignment="Center" Classes="muted" />
-                                                <Border Classes="badge" IsVisible="{Binding HasUnread}">
-                                                    <TextBlock Text="{Binding Unread}" Foreground="White" FontSize="12" />
-                                                </Border>
-                                                <Button Content="Открыть" Command="{Binding OpenCommand}" Classes="accent" />
-                                                <Button Content="Пинг" Command="{Binding PingCommand}" IsEnabled="{Binding IsOnline}" />
-                                                <Button Content="Удалить" Command="{Binding RemoveCommand}" />
-                                            </WrapPanel>
-                                        </Grid>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-
-                        <!-- Pairing -->
-                        <TextBlock Text="Добавить устройство" Classes="section" />
-
-                        <Border Classes="card">
-                            <StackPanel Spacing="10">
-                                <TextBlock Text="На этом устройстве" FontWeight="SemiBold" />
-                                <StackPanel IsVisible="{Binding !IsOfferOpen}" Spacing="6">
-                                    <TextBlock Classes="muted"
-                                               Text="Покажите код и введите его на другом устройстве, или отсканируйте QR телефоном." />
-                                    <Button Classes="accent" Content="Показать код" Command="{Binding ShowCodeCommand}" />
-                                </StackPanel>
-                                <StackPanel IsVisible="{Binding IsOfferOpen}" Spacing="8">
-                                    <TextBlock Text="{Binding OfferCode}" FontSize="40" FontWeight="Bold" FontFamily="monospace"
-                                               HorizontalAlignment="Center" />
-                                    <Border Background="White" Padding="8" CornerRadius="6" HorizontalAlignment="Center">
-                                        <Image Source="{Binding OfferQr}" Width="220" Height="220" />
-                                    </Border>
-                                    <TextBlock HorizontalAlignment="Center" Classes="muted">
-                                        <Run Text="Действует ещё " /><Run Text="{Binding OfferRemaining}" />
-                                        <Run Text=" · после спаривания сверьте код устройства " /><Run Text="{Binding ShortId}" FontFamily="monospace" />
-                                    </TextBlock>
-                                    <SelectableTextBlock Text="{Binding OfferLink}" FontSize="11" TextWrapping="Wrap" Opacity="0.6" />
-                                    <Button Content="Отмена" Command="{Binding CancelOfferCommand}" HorizontalAlignment="Center" />
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Classes="card">
-                            <StackPanel Spacing="8">
-                                <TextBlock Text="Ввести код другого устройства" FontWeight="SemiBold" />
-                                <TextBox PlaceholderText="Адрес: 192.168.1.20 или 26.12.34.56:47800" Text="{Binding PairAddress}" />
-                                <TextBox PlaceholderText="Код из 6 цифр" Text="{Binding PairCode}" MaxLength="7" />
-                                <Button Classes="accent" Content="Спарить" Command="{Binding PairByCodeCommand}" IsEnabled="{Binding !Busy}" />
-
-                                <TextBlock Text="Устройства рядом" FontWeight="SemiBold" Margin="0,8,0,0" IsVisible="{Binding HasNearby}" />
-                                <ItemsControl ItemsSource="{Binding NearbyDevices}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="vm:NearbyItemViewModel">
-                                            <Grid ColumnDefinitions="*,Auto" Margin="0,4">
-                                                <StackPanel>
-                                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-                                                    <TextBlock Classes="muted">
-                                                        <Run Text="{Binding Platform}" /><Run Text=" · " /><Run Text="{Binding EndPointText}" />
-                                                        <Run Text=" · " /><Run Text="{Binding Hint}" />
-                                                    </TextBlock>
-                                                </StackPanel>
-                                                <Button Grid.Column="1" Content="Выбрать" Command="{Binding ChooseCommand}" VerticalAlignment="Center" />
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Classes="card">
-                            <StackPanel Spacing="8">
-                                <TextBlock Text="Вставить ссылку спаривания" FontWeight="SemiBold" />
-                                <TextBlock Classes="muted" TextWrapping="Wrap" Text="Скопируйте ссылку с другого устройства. Если прямое подключение недоступно, Relaydo попробует промежуточное устройство." />
-                                <TextBox PlaceholderText="relaydo://pair?…" Text="{Binding PairLink}" />
-                                <Button Content="Спарить по ссылке" Command="{Binding PairByLinkCommand}" IsEnabled="{Binding !Busy}" />
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Diagnostics -->
-                        <Expander Header="Диагностика" HorizontalAlignment="Stretch">
-                            <StackPanel Spacing="8">
-                                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="6" ColumnSpacing="12">
-                                    <TextBlock Text="Device ID" Classes="muted" />
-                                    <SelectableTextBlock Grid.Column="1" Text="{Binding DeviceId}" FontFamily="monospace" TextWrapping="Wrap" />
-                                    <TextBlock Grid.Row="1" Text="Ключи" Classes="muted" />
-                                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding KeyStoreName}" TextWrapping="Wrap" />
-                                    <TextBlock Grid.Row="2" Text="Данные" Classes="muted" />
-                                    <SelectableTextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DataDirectory}" TextWrapping="Wrap" />
-                                    <TextBlock Grid.Row="3" Text="Версии" Classes="muted" />
-                                    <TextBlock Grid.Row="3" Grid.Column="1" TextWrapping="Wrap">
-                                        <Run Text="Relaydo " /><Run Text="{Binding AppVersion}" />
-                                        <Run Text=" · NetSync " /><Run Text="{Binding NetSyncVersion}" />
-                                    </TextBlock>
-                                </Grid>
-                                <Button Content="Самопроверка NetSync" Command="{Binding RunSelfTestCommand}" />
-                                <SelectableTextBlock Text="{Binding SelfTestStatus}" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Expander>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-
-            <!-- 1: one device -->
-            <TabItem Header="{Binding DeviceTabHeader}" IsVisible="{Binding HasSelectedDevice}">
-                <Border DataContext="{Binding SelectedDevice}">
-                    <Grid x:Name="DevicePage" x:DataType="vm:DeviceViewModel" ColumnDefinitions="*,360" Margin="16,8,16,8"
-                          ColumnSpacing="16" Background="Transparent">
-
-                        <!-- Chat -->
-                        <DockPanel x:Name="ChatPane">
-                            <StackPanel DockPanel.Dock="Top" Spacing="2" Margin="0,0,0,8">
-                                <TextBlock Text="{Binding Name}" FontSize="20" FontWeight="SemiBold" />
-                                <TextBlock Classes="muted">
-                                    <Run Text="{Binding Platform}" /><Run Text=" · код " /><Run Text="{Binding ShortId}" FontFamily="monospace" />
-                                    <Run Text=" · " /><Run Text="{Binding StatusText}" />
-                                </TextBlock>
-                            </StackPanel>
-                            <Grid DockPanel.Dock="Bottom" IsVisible="{Binding HasChat}" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,8,0,0">
-                                <TextBox x:Name="DraftBox" Text="{Binding Draft}" PlaceholderText="{OnPlatform Android=Сообщение…, Default='Сообщение… (Enter — отправить)'}"
-                                         AcceptsReturn="False" TextWrapping="Wrap" MaxHeight="120" />
-                                <Button Grid.Column="1" Content="Отправить" Command="{Binding SendCommand}" Classes="accent"
-                                        IsDefault="False" VerticalAlignment="Bottom" />
-                            </Grid>
-                            <Border Classes="card" Padding="8" IsVisible="{Binding HasChat}">
-                                <ScrollViewer x:Name="ChatScroll">
-                                    <ItemsControl ItemsSource="{Binding Messages}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="vm:ChatItemViewModel">
-                                                <Border Classes="bubble" Classes.out="{Binding IsOutgoing}">
-                                                    <StackPanel Spacing="2">
-                                                        <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" />
-                                                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
-                                                            <TextBlock Text="{Binding TimeText}" FontSize="11" Opacity="0.6" />
-                                                            <TextBlock Text="{Binding StateText}" FontSize="11" Opacity="0.6" TextWrapping="Wrap" />
-                                                            <Button Content="Повторить" FontSize="11" Padding="6,0"
-                                                                    Command="{Binding RetryCommand}" IsVisible="{Binding CanRetry}" />
-                                                        </StackPanel>
-                                                    </StackPanel>
-                                                </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </ScrollViewer>
-                            </Border>
-                        </DockPanel>
-
-                        <!-- Files, shared folders of the device, permissions -->
-                        <ScrollViewer x:Name="DeviceTools" Grid.Column="1">
-                            <StackPanel x:Name="ToolCards" Spacing="12">
-                                <Border x:Name="ActionCard" Classes="card">
-                                    <StackPanel Spacing="8">
-                                        <TextBlock Text="Приложения и команды" FontWeight="SemiBold" />
-                                        <Button Classes="viewScreen accent" IsVisible="{Binding CanViewScreen}"
-                                                IsEnabled="{Binding IsOnline}" HorizontalAlignment="Stretch"
-                                                HorizontalContentAlignment="Stretch" Padding="16,12">
-                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                                <StackPanel Spacing="3">
-                                                    <TextBlock FontWeight="SemiBold" Text="Remote Desktop" />
-                                                    <TextBlock Text="Запросить просмотр экрана" FontSize="13" TextWrapping="Wrap" />
-                                                </StackPanel>
-                                                <TextBlock Grid.Column="1" Text="→" FontSize="20" VerticalAlignment="Center" />
-                                            </Grid>
-                                        </Button>
-                                        <Button Classes="viewScreen controlScreen" IsVisible="{Binding CanControl}" IsEnabled="{Binding IsOnline}"
-                                                HorizontalAlignment="Stretch" Content="{Binding ControlLabel}" Padding="16,12" />
-                                        <ComboBox IsVisible="{Binding SupportsFullHD}" SelectedIndex="{Binding Quality, Mode=TwoWay}" HorizontalAlignment="Stretch">
-                                            <ComboBoxItem Content="Качество · Авто" />
-                                            <ComboBoxItem Content="Full HD · до 1920 × 1080" />
-                                            <ComboBoxItem Content="HD · до 1280 × 800" />
-                                            <ComboBoxItem Content="Экономия · до 854 × 480" />
-                                        </ComboBox>
-                                        <CheckBox IsVisible="{Binding CanListen}" Content="Слушать системный звук" IsChecked="{Binding Listen, Mode=TwoWay}" />
-                                        <Button Content="{OnPlatform Default='Обновить список', Android=Обновить}" Command="{Binding RefreshActionsCommand}" IsEnabled="{Binding IsOnline}" />
-                                        <TextBlock Text="{Binding ActionStatus}" Classes="muted" TextWrapping="Wrap"
-                                                   IsVisible="{Binding ActionStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                        <ItemsControl ItemsSource="{Binding PendingActions}">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate x:DataType="vm:FunctionAccessViewModel">
-                                                    <Button Command="{Binding RequestCommand}" HorizontalAlignment="Stretch" Margin="0,3" HorizontalContentAlignment="Stretch">
-                                                        <StackPanel>
-                                                            <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
-                                                            <TextBlock Text="Запросить доступ" Classes="muted" FontSize="12" />
-                                                        </StackPanel>
-                                                    </Button>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                        <ItemsControl ItemsSource="{Binding RemoteActions}">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate x:DataType="vm:RemoteActionViewModel">
-                                                    <StackPanel Margin="0,4,0,8">
-                                                        <Button Classes="openApp accent" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                                                IsVisible="{Binding HasLayout}" MinHeight="52">
-                                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                                <TextBlock Grid.Column="1" Text="→" FontSize="20" />
-                                                            </Grid>
-                                                        </Button>
-                                                        <Button Classes="openPrivate" Content="Личные чаты на этом устройстве" IsVisible="{Binding CanOpenPrivate}" Margin="0,6,0,0" />
-                                                        <StackPanel Spacing="6" IsVisible="{Binding !HasLayout}">
-                                                            <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
-                                                            <ItemsControl ItemsSource="{Binding Fields}">
-                                                                <ItemsControl.ItemTemplate>
-                                                                    <DataTemplate x:DataType="vm:ActionFieldViewModel">
-                                                                        <StackPanel Spacing="4" Margin="0,3">
-                                                                            <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
-                                                                            <TextBox Text="{Binding Text, Mode=TwoWay}" IsVisible="{Binding Edit}" />
-                                                                            <ToggleSwitch IsChecked="{Binding Flag, Mode=TwoWay}" IsVisible="{Binding Switch}" />
-                                                                            <ComboBox ItemsSource="{Binding Options}" SelectedItem="{Binding Text, Mode=TwoWay}"
-                                                                                      IsVisible="{Binding Select}" HorizontalAlignment="Stretch" />
-                                                                        </StackPanel>
-                                                                    </DataTemplate>
-                                                                </ItemsControl.ItemTemplate>
-                                                            </ItemsControl>
-                                                            <TextBox IsVisible="{Binding Raw}" Text="{Binding Input, Mode=TwoWay}" AcceptsReturn="True" MaxHeight="120"
-                                                                     TextWrapping="Wrap" PlaceholderText="Параметры JSON" />
-                                                            <Button Command="{Binding InvokeCommand}" Content="{Binding StartLabel}" IsVisible="{Binding !Running}" />
-                                                            <Button Command="{Binding CancelCommand}" Content="Остановить" IsVisible="{Binding CanStop}" />
-                                                            <ScrollViewer MaxHeight="180">
-                                                                <SelectableTextBlock Text="{Binding Output}" TextWrapping="Wrap" />
-                                                            </ScrollViewer>
-                                                        </StackPanel>
-                                                            <Expander IsVisible="{Binding ShowAutomation}" Header="Автоматизация" HorizontalAlignment="Stretch">
-                                                                <StackPanel Spacing="6">
-                                                                    <ComboBox ItemsSource="{Binding Triggers}" SelectedIndex="{Binding Index, Mode=TwoWay}" HorizontalAlignment="Stretch" />
-                                                                    <Button Command="{Binding SaveCommand}" Content="Сохранить правило" />
-                                                                    <TextBlock Text="{Binding Status}" TextWrapping="Wrap" />
-                                                                </StackPanel>
-                                                            </Expander>
-                                                    </StackPanel>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </StackPanel>
-                                </Border>
-
-                                <Border Classes="card" IsVisible="{Binding HasFiles}">
-                                    <StackPanel Spacing="8">
-                                        <TextBlock Text="Отправить" FontWeight="SemiBold" />
-                                        <TextBlock IsVisible="{OnPlatform Default=True, Android=False}" Classes="muted" Text="Или перетащите файлы и папки в это окно. Если устройство не в сети, они уйдут при подключении; оборванная передача докачается." />
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <Button Content="Файлы…" Command="{Binding SendFilesCommand}" />
-                                            <Button Content="Папку…" Command="{Binding SendFolderCommand}" />
-                                        </StackPanel>
-                                    </StackPanel>
-                                </Border>
-
-                                <Border Classes="card" IsVisible="{Binding HasSharedFolders}">
-                                    <StackPanel Spacing="8">
-                                        <Grid ColumnDefinitions="*,Auto">
-                                            <TextBlock Text="Папки устройства" FontWeight="SemiBold" VerticalAlignment="Center" />
-                                            <Button Grid.Column="1" Content="Обновить" Command="{Binding LoadRootsCommand}" />
-                                        </Grid>
-                                        <Button IsVisible="{Binding AskBrowse}" Command="{Binding AskBrowseCommand}" Content="Запросить доступ к остальным общим папкам" />
-                                        <ComboBox ItemsSource="{Binding Roots}" SelectedItem="{Binding SelectedRoot}"
-                                                  HorizontalAlignment="Stretch" PlaceholderText="Нажмите «Обновить»">
-                                            <ComboBox.ItemTemplate>
-                                                <DataTemplate x:DataType="p:SharedRoot">
-                                                    <TextBlock Text="{Binding Name}" />
-                                                </DataTemplate>
-                                            </ComboBox.ItemTemplate>
-                                        </ComboBox>
-                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
-                                            <Button Content="↑" Command="{Binding UpCommand}" Padding="10,2" />
-                                            <TextBlock Grid.Column="1" Text="{Binding RemotePathText}" VerticalAlignment="Center"
-                                                       TextTrimming="CharacterEllipsis" />
-                                            <Button Grid.Column="2" Content="Обновить папку" Command="{Binding RefreshDirectoryCommand}" IsEnabled="{Binding HasRoot}" />
-                                        </Grid>
-                                        <ProgressBar IsIndeterminate="True" IsVisible="{Binding RemoteBusy}" />
-                                        <TextBlock Text="{Binding RemoteMessage}" Classes="muted"
-                                                   IsVisible="{Binding RemoteMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                        <ItemsControl ItemsSource="{Binding Entries}">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate x:DataType="vm:RemoteEntryViewModel">
-                                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Margin="0,2">
-                                                        <TextBlock Text="{Binding Icon}" VerticalAlignment="Center" />
-                                                        <StackPanel Grid.Column="1">
-                                                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                                                            <TextBlock FontSize="11" Opacity="0.6">
-                                                                <Run Text="{Binding SizeText}" /><Run Text=" " /><Run Text="{Binding ModifiedText}" />
-                                                            </TextBlock>
-                                                        </StackPanel>
-                                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
-                                                            <Button Content="Открыть" Command="{Binding OpenCommand}" IsVisible="{Binding IsDirectory}" Padding="6,2" />
-                                                            <Button Content="Скачать" Command="{Binding DownloadCommand}" Padding="6,2" />
-                                                        </StackPanel>
-                                                    </Grid>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                        <StackPanel Orientation="Horizontal" Spacing="8">
-                                            <Button Content="Скачать эту папку" Command="{Binding DownloadFolderCommand}" IsVisible="{Binding HasRoot}" />
-                                            <Button Content="Загрузить сюда…" Command="{Binding UploadCommand}" IsVisible="{Binding CanUpload}" />
-                                        </StackPanel>
-                                    </StackPanel>
-                                </Border>
-
-                                <Border Classes="card">
+        <TabControl x:Name="Pages" Classes="shell" SelectedIndex="{Binding SelectedTab, Mode=TwoWay}" Margin="30,0,30,18">
+          <TabItem Header="{DynamicResource L.Devices}">
+            <ScrollViewer x:Name="HomeScroll">
+              <StackPanel Spacing="19" MaxWidth="1120">
+                <StackPanel Spacing="6" IsVisible="{Binding HasRelayRequests}">
+                    <TextBlock Text="{DynamicResource L.Requests}" Classes="section" />
+                    <ItemsControl ItemsSource="{Binding RelayRequests}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:RelayPairingRequestViewModel">
+                                <Border Classes="card" Margin="0,0,0,6">
                                     <StackPanel Spacing="6">
-                                        <TextBlock Text="Что этому устройству можно здесь" FontWeight="SemiBold" />
-                                        <CheckBox IsVisible="{Binding CanShareScreen}" IsChecked="{Binding AllowScreen, Mode=TwoWay}">
-                                            <TextBlock Text="Запрашивать просмотр экрана" TextWrapping="Wrap" />
-                                        </CheckBox>
-                                        <CheckBox IsVisible="{Binding CanHostControl}" IsEnabled="{Binding AllowScreen}" IsChecked="{Binding AllowControl, Mode=TwoWay}">
-                                            <TextBlock Text="Запрашивать управление" TextWrapping="Wrap" />
-                                        </CheckBox>
-                                        <CheckBox Content="Передавать системный звук" IsVisible="{Binding CanHostAudio}" IsEnabled="{Binding AllowScreen}" IsChecked="{Binding AllowAudio, Mode=TwoWay}" />
-                                        <StackPanel Margin="16,0,0,6" IsVisible="{Binding AllowScreen}">
-                                            <CheckBox Content="Разрешать всегда · просмотр" IsChecked="{Binding AlwaysView, Mode=TwoWay}" />
-                                            <CheckBox Content="Также управление" IsVisible="{Binding AllowControl}" IsEnabled="{Binding AlwaysView}" IsChecked="{Binding AlwaysControl, Mode=TwoWay}" />
-                                            <CheckBox Content="Также звук" IsVisible="{Binding AllowAudio}" IsEnabled="{Binding AlwaysView}" IsChecked="{Binding AlwaysAudio, Mode=TwoWay}" />
-                                            <TextBlock Classes="muted" TextWrapping="Wrap" Text="Для выбранных прав Relaydo не будет запрашивать подтверждение сеанса." />
-                                        </StackPanel>
-                                        <StackPanel IsVisible="{Binding HasControlSettings}" Spacing="6">
-                                            <TextBlock Classes="muted" TextWrapping="Wrap" Text="Для управления телефоном включите службу Relaydo в специальных возможностях Android. Android запросит подтверждение при начале нового показа экрана." />
-                                            <Button Classes="controlSettings" Content="Специальные возможности" />
-                                        </StackPanel>
-                                        <ItemsControl ItemsSource="{Binding ActionGrants}">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate x:DataType="vm:ActionGrantViewModel">
-                                                    <StackPanel>
-                                                        <CheckBox IsChecked="{Binding Allowed, Mode=TwoWay}">
-                                                            <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
-                                                        </CheckBox>
-                                                        <CheckBox Margin="20,0,0,4" IsVisible="{Binding IsChat}" IsEnabled="{Binding Allowed}"
-                                                                  IsChecked="{Binding Shared, Mode=TwoWay}">
-                                                            <TextBlock Text="Читать и продолжать все общие чаты этого плагина" TextWrapping="Wrap" />
-                                                        </CheckBox>
-                                                    </StackPanel>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                        <CheckBox Content="Присылать сообщения" IsVisible="{Binding HasChat}" IsChecked="{Binding AllowMessages}" />
-                                        <Border IsVisible="{OnPlatform Default=True, Android=False}">
-                                            <CheckBox Content="Читать мой буфер обмена по запросу" IsVisible="{Binding HasClipboard}" IsChecked="{Binding AllowClipboard}" />
-                                        </Border>
-                                        <CheckBox Content="Присылать файлы" IsVisible="{Binding HasFiles}" IsChecked="{Binding AllowReceiveFiles}" />
-                                        <CheckBox Content="Просматривать папки с доступом по правам устройства" IsVisible="{Binding HasSharedFolders}" IsChecked="{Binding AllowBrowse}" />
-                                        <Border IsVisible="{OnPlatform Default=True, Android=False}">
-                                            <CheckBox Content="Загружать в мои общие папки (если папка разрешает запись)" IsVisible="{Binding HasSharedFolders}" IsChecked="{Binding AllowWrite}" />
-                                        </Border>
-                                        <CheckBox Content="Подключаться к другим устройствам через это устройство" IsVisible="{Binding HasRelay}" IsChecked="{Binding AllowRelay}" />
-                                    </StackPanel>
-                                </Border>
-
-                                <Border Classes="card" IsVisible="{Binding HasRelay}">
-                                    <StackPanel Spacing="6">
-                                        <Button IsVisible="{Binding AskRelay}" Command="{Binding AskRelayCommand}" HorizontalAlignment="Stretch">
-                                            <TextBlock Text="Запросить подключение через это устройство" TextWrapping="Wrap" />
-                                        </Button>
-                                        <Button IsVisible="{Binding AskVisibility}" Command="{Binding AskVisibilityCommand}" HorizontalAlignment="Stretch">
-                                            <TextBlock Text="Запросить показ этого устройства моим соседям" TextWrapping="Wrap" />
-                                        </Button>
-                                        <TextBlock Text="Публикация через это устройство" FontWeight="SemiBold" />
-                                        <CheckBox Content="Показывать это устройство соседям" IsChecked="{Binding ShareViaRelay}" />
-                                        <TextBlock Text="Его увидят устройства, которым вы разрешили подключаться через этот компьютер." Classes="muted" TextWrapping="Wrap" />
-                                    </StackPanel>
-                                </Border>
-
-                                <Border x:Name="ClipboardCard" Classes="card" IsVisible="{Binding HasClipboard}">
-                                    <StackPanel Spacing="8">
-                                        <TextBlock Text="Буфер обмена устройства" FontWeight="SemiBold" />
-                                        <TextBlock Classes="muted" IsVisible="{OnPlatform Default=False, Android=True}"
-                                                   Text="Сначала прочитайте буфер другого устройства. Кнопка «Скопировать» заменит содержимое буфера телефона. Папки копируются как ZIP." />
-                                        <WrapPanel ItemSpacing="8" LineSpacing="4">
-                                            <Button Content="Прочитать" Command="{Binding ReadClipboardCommand}" IsEnabled="{Binding IsOnline}" />
-                                            <Button Content="Скопировать" Command="{Binding CopyClipboardCommand}" IsEnabled="{Binding HasClipboardSnapshot}" />
+                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding Detail}" Classes="muted" TextWrapping="Wrap" />
+                                        <WrapPanel ItemSpacing="6" LineSpacing="4">
+                                            <Button Content="{DynamicResource L.Accept}" Command="{Binding AcceptCommand}" Classes="primary" />
+                                            <Button Content="{DynamicResource L.Decline}" Command="{Binding DeclineCommand}" />
                                         </WrapPanel>
-                                        <CheckBox IsVisible="{OnPlatform Default=False, Android=True}" IsChecked="{Binding AllowClipboard}">
-                                            <TextBlock TextWrapping="Wrap" Text="Разрешить этому устройству читать мой буфер, пока Relaydo открыт на экране" />
-                                        </CheckBox>
-                                        <TextBlock Text="{Binding ClipboardSummary}" Classes="muted" TextWrapping="Wrap" />
-                                        <Image Source="{Binding ClipboardImage}" IsVisible="{Binding HasClipboardImage}"
-                                               MaxHeight="180" Stretch="Uniform" HorizontalAlignment="Left"
-                                               AutomationProperties.Name="Изображение из буфера обмена" />
-                                        <ScrollViewer MaxHeight="120">
-                                            <ItemsControl ItemsSource="{Binding ClipboardPaths}">
-                                                <ItemsControl.ItemTemplate>
-                                                    <DataTemplate x:DataType="x:String">
-                                                        <TextBlock Text="{Binding}" TextWrapping="Wrap" />
-                                                    </DataTemplate>
-                                                </ItemsControl.ItemTemplate>
-                                            </ItemsControl>
-                                        </ScrollViewer>
-                                        <ScrollViewer MaxHeight="120" IsVisible="{Binding ClipboardPreview, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                                            <TextBlock Text="{Binding ClipboardPreview}" TextWrapping="Wrap" />
-                                        </ScrollViewer>
                                     </StackPanel>
                                 </Border>
-                                <Button Content="Очистить переписку" Command="{Binding ClearChatCommand}" IsVisible="{Binding HasChat}" HorizontalAlignment="Right" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+                <Border x:Name="ThisDevice" CornerRadius="19" ClipToBounds="True">
+                    <Border.Background>
+                        <LinearGradientBrush StartPoint="0%,50%" EndPoint="100%,50%">
+                            <GradientStop Color="#151C2D" Offset="0"/>
+                            <GradientStop Color="#17223C" Offset=".45"/>
+                            <GradientStop Color="#1A3166" Offset="1"/>
+                        </LinearGradientBrush>
+                    </Border.Background>
+                    <Grid MinHeight="128">
+                        <Image x:Name="Mesh" Source="avares://Relaydo.UI/Assets/pulse-mesh.png" RenderOptions.BitmapInterpolationMode="HighQuality" Width="440" Height="190" Stretch="Fill" HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Image.OpacityMask>
+                                <LinearGradientBrush StartPoint="0%,0%" EndPoint="0%,100%">
+                                    <GradientStop Color="Transparent" Offset="0"/>
+                                    <GradientStop Color="White" Offset=".16"/>
+                                    <GradientStop Color="White" Offset=".84"/>
+                                    <GradientStop Color="Transparent" Offset="1"/>
+                                </LinearGradientBrush>
+                            </Image.OpacityMask>
+                        </Image>
+                        <StackPanel x:Name="Identity" Margin="26,20,325,20" Spacing="5" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="9">
+                                <Grid>
+                                    <Ellipse Width="8" Height="8" Fill="#5EE1B3" IsVisible="{Binding IsListening}"/>
+                                    <Ellipse Width="8" Height="8" Fill="#8B96A6" IsVisible="{Binding !IsListening}"/>
+                                </Grid>
+                                <TextBlock Text="{DynamicResource L.ThisDevice}" FontSize="11" Foreground="#C5D3F2" LetterSpacing="1.35" FontWeight="SemiBold"/>
+                                <TextBlock Text="·" Foreground="#90A5CC" FontSize="11"/>
+                                <TextBlock Text="{Binding PlatformName}" FontSize="11" FontWeight="Medium" Foreground="#C5D3F2"/>
                             </StackPanel>
-                        </ScrollViewer>
-
-                        <!-- Shown while files are dragged over the page -->
-                        <Border Grid.ColumnSpan="2" IsVisible="{Binding DropHint}" Background="#80000000" CornerRadius="8">
-                            <TextBlock Text="Отпустите, чтобы отправить" Foreground="White" FontSize="22"
-                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
+                            <TextBlock x:Name="IdentityName" ToolTip.Tip="{Binding DeviceName}" Text="{Binding DeviceName}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="25" Foreground="White"/>
+                            <TextBlock x:Name="SystemName" Text="{Binding TechnicalName}" TextTrimming="CharacterEllipsis" Foreground="#C5D3F2" FontSize="12" />
+                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                <TextBlock Text="{DynamicResource L.DeviceCode}" Foreground="#BECBE7" FontSize="13"/>
+                                <SelectableTextBlock Text="{Binding ShortId}" Foreground="#FFFFFF" FontSize="13" FontFamily="monospace" FontWeight="SemiBold"/>
+                            </StackPanel>
+                            <StackPanel x:Name="IdentityActions" Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                                <Button x:Name="RenameDevice" Classes="banner" AutomationProperties.Name="{DynamicResource L.Rename}">
+                                    <StackPanel Orientation="Horizontal" Spacing="7">
+                                        <Viewbox Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.edit}" /></Viewbox>
+                                        <TextBlock Text="{DynamicResource L.Rename}" FontSize="13" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button Classes="banner" x:Name="QuickCode" AutomationProperties.Name="{DynamicResource L.ShowCode}" ToolTip.Tip="{DynamicResource L.ShowCode}">
+                                    <StackPanel Orientation="Horizontal" Spacing="7">
+                                        <Viewbox Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.qr}" /></Viewbox>
+                                        <TextBlock x:Name="QuickLabel" Text="{DynamicResource L.ShowCode}" FontSize="13" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </StackPanel>
                     </Grid>
                 </Border>
-            </TabItem>
-
-            <!-- 2: transfers -->
-            <TabItem Header="{Binding TransfersHeader}" IsVisible="{Binding HasTransfers}">
-                <Border DataContext="{Binding Transfers}">
-                    <DockPanel x:DataType="vm:TransfersViewModel" Margin="16,8,16,8">
-                        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,0,0,8">
-                            <TextBlock Classes="muted" VerticalAlignment="Center" IsVisible="{OnPlatform Default=True, Android=False}">
-                                <Run Text="Полученное сохраняется в " /><Run Text="{Binding ReceiveDirectory}" />
-                            </TextBlock>
-                            <Button Grid.Column="1" Content="{OnPlatform Default='Открыть папку', Android=Полученные}" Command="{Binding OpenInboxCommand}" />
-                            <Button Grid.Column="2" Content="{OnPlatform Default='Убрать завершённые', Android=Очистить}" Command="{Binding ClearCommand}" />
-                        </Grid>
-                        <TextBlock DockPanel.Dock="Top" Classes="muted" IsVisible="{Binding IsEmpty}"
-                                   Text="Передач пока нет. Откройте устройство и отправьте файлы или скачайте что-нибудь из его папок." />
-                        <ScrollViewer>
-                            <ItemsControl ItemsSource="{Binding Items}">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <StackPanel Spacing="8" />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:TransferItemViewModel">
-                                        <Border Classes="card">
-                                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="4">
-                                                <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Grid.Column="1" Text="{Binding StateText}" Classes="muted" TextWrapping="Wrap" MaxWidth="320" />
-                                                <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Subtitle}" Classes="muted" />
-                                                <ProgressBar Grid.Row="2" Grid.ColumnSpan="2" Value="{Binding Progress}" Maximum="100" />
-                                                <TextBlock Grid.Row="3" Text="{Binding ProgressText}" Classes="muted" />
-                                                <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="6">
-                                                    <Button Content="Показать" Command="{Binding OpenCommand}" IsVisible="{Binding CanOpen}" />
-                                                    <Button Content="Отменить" Command="{Binding CancelCommand}" IsVisible="{Binding CanCancel}" />
-                                                </StackPanel>
-                                            </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </ScrollViewer>
-                    </DockPanel>
+                <Border x:Name="NameEditor" IsVisible="False" Classes="card">
+                    <StackPanel Spacing="9">
+                        <TextBlock Text="{DynamicResource L.DeviceName}" Classes="title"/>
+                        <TextBlock Text="{Binding TechnicalName}" Classes="muted" />
+                        <TextBox x:Name="NewDeviceName" MaxLength="64" PlaceholderText="{DynamicResource L.NamePlaceholder}" />
+                        <WrapPanel ItemSpacing="8" LineSpacing="6">
+                            <Button x:Name="SaveDeviceName" Classes="primary" Content="{DynamicResource L.Save}" />
+                            <Button x:Name="ResetDeviceName" Content="{DynamicResource L.Reset}" />
+                            <Button x:Name="CancelRename" Classes="subtle" Content="{DynamicResource L.Cancel}"/>
+                        </WrapPanel>
+                    </StackPanel>
                 </Border>
-            </TabItem>
-
-            <!-- 3: what this device shares -->
-            <TabItem Header="Общие папки" IsVisible="{Binding HasSharedFolders}">
-                <Border DataContext="{Binding SharedFolders}">
-                    <ScrollViewer x:DataType="vm:SharedFoldersViewModel">
-                        <StackPanel Margin="16,8,16,8" Spacing="12" MaxWidth="760" HorizontalAlignment="Left">
-                            <TextBlock Classes="muted" IsVisible="{OnPlatform Default=False, Android=True}"
-                                       Text="Полученные файлы доступны в разделе «Передачи». При добавлении папки Relaydo создаёт отдельную копию для чтения. Изменения оригинала не синхронизируются. При удалении из списка копия удаляется." />
-                            <Border Classes="card" IsVisible="{OnPlatform Default=True, Android=False}">
-                                <StackPanel Spacing="8">
-                                    <TextBlock Text="Куда сохранять полученные файлы" FontWeight="SemiBold" />
-                                    <SelectableTextBlock Text="{Binding ReceiveDirectory}" TextWrapping="Wrap" />
-                                    <StackPanel Orientation="Horizontal" Spacing="8">
-                                        <Button Content="Изменить…" Command="{Binding ChangeReceiveCommand}" />
-                                        <Button Content="По умолчанию" Command="{Binding ResetReceiveCommand}" />
-                                    </StackPanel>
-                                </StackPanel>
+                <StackPanel Spacing="10">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                        <StackPanel Orientation="Horizontal" Spacing="9">
+                            <TextBlock Text="{DynamicResource L.Paired}" Classes="section"/>
+                            <Border Background="{DynamicResource AccentSoftBrush}" Padding="8,2" VerticalAlignment="Center" CornerRadius="10">
+                                <TextBlock FontWeight="SemiBold" Text="{Binding PairedCount}" Foreground="{DynamicResource AccentBrush}" FontSize="12" />
                             </Border>
-
-                            <Grid ColumnDefinitions="*,Auto">
-                                <TextBlock Text="Мои общие папки" Classes="section" />
-                                <Button Grid.Column="1" Content="{OnPlatform Default='Добавить папку…', Android=Добавить…}" Command="{Binding AddCommand}" Classes="accent" />
-                            </Grid>
-                            <TextBlock Classes="muted"
-                                       IsVisible="{OnPlatform Default=True, Android=False}" Text="Выберите доступ отдельно для каждой папки. Загружать файлы могут устройства с правом на запись, если у папки включена «Запись»." />
-                            <TextBlock Classes="muted" IsVisible="{Binding IsEmpty}" Text="Пока ничего не раздаётся." />
-                            <ItemsControl ItemsSource="{Binding Items}">
-                                <ItemsControl.ItemsPanel>
-                                    <ItemsPanelTemplate>
-                                        <StackPanel Spacing="8" />
-                                    </ItemsPanelTemplate>
-                                </ItemsControl.ItemsPanel>
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:SharedFolderItemViewModel">
-                                        <Border Classes="card">
-                                            <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto" RowSpacing="6">
-                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-                                                <StackPanel Grid.Column="1" Grid.RowSpan="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                                                    <CheckBox IsVisible="{OnPlatform Default=True, Android=False}" Content="Запись" IsChecked="{Binding Writable}" />
-                                                    <Button Content="Открыть" Command="{Binding OpenCommand}" />
-                                                    <Button Content="Убрать" Command="{Binding RemoveCommand}" />
-                                                </StackPanel>
-                                                <TextBlock Grid.Row="1" IsVisible="{OnPlatform Default=True, Android=False}" Text="{Binding Path}" Classes="muted" TextTrimming="CharacterEllipsis" />
-                                                <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Spacing="6">
-                                                    <TextBlock Text="{Binding AudienceText}" Classes="muted" TextWrapping="Wrap" />
-                                                    <ComboBox SelectedIndex="{Binding AccessMode, Mode=TwoWay}" AutomationProperties.Name="Доступ к папке">
-                                                        <ComboBoxItem Content="Выбранным устройствам" />
-                                                        <ComboBoxItem Content="Всем сопряжённым устройствам" />
-                                                        <ComboBoxItem Content="По правам устройства" />
-                                                    </ComboBox>
-                                                    <ItemsControl ItemsSource="{Binding Devices}" IsVisible="{Binding SelectDevices}">
-                                                        <ItemsControl.ItemsPanel>
-                                                            <ItemsPanelTemplate><WrapPanel ItemSpacing="12" LineSpacing="4" /></ItemsPanelTemplate>
-                                                        </ItemsControl.ItemsPanel>
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate x:DataType="vm:SharedFolderPeerViewModel">
-                                                                <CheckBox Content="{Binding Name}" IsChecked="{Binding Selected, Mode=TwoWay}" />
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                    </ItemsControl>
-                                                </StackPanel>
+                        </StackPanel>
+                        <Button x:Name="Reconnect" ToolTip.Tip="{DynamicResource L.Reconnect}" AutomationProperties.Name="{DynamicResource L.Reconnect}" Grid.Column="1" Classes="subtle" Command="{Binding ReconnectCommand}" Padding="6,4">
+                            <StackPanel Orientation="Horizontal" Spacing="7">
+                                <Viewbox Width="17" Height="17" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.refresh}" /></Viewbox>
+                                <TextBlock x:Name="ReconnectLabel" Text="{DynamicResource L.Refresh}" VerticalAlignment="Center" FontSize="13"/>
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+                    <Border Classes="card" Padding="24,28" IsVisible="{Binding !HasPaired}">
+                        <StackPanel HorizontalAlignment="Center" Spacing="9">
+                            <Border Classes="token" Width="52" Height="52" CornerRadius="16" HorizontalAlignment="Center" Margin="0,0,0,4"><Viewbox Width="27" Height="27" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.devices}" /></Viewbox></Border>
+                            <TextBlock Classes="title" Text="{DynamicResource L.SecondDevice}" HorizontalAlignment="Center" TextAlignment="Center"/>
+                            <TextBlock Classes="muted" MaxWidth="380" Text="{DynamicResource L.PairHint}" TextAlignment="Center" HorizontalAlignment="Center"/>
+                            <WrapPanel ItemSpacing="9" LineSpacing="6" HorizontalAlignment="Center" Margin="0,6,0,0">
+                                <Button x:Name="EnterCode" Classes="soft" Content="{DynamicResource L.EnterCode}" />
+                                <Button x:Name="PasteLink" Content="{DynamicResource L.UseLink}" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+                    <ItemsControl ItemsSource="{Binding PairedDevices}" IsVisible="{Binding HasPaired}">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="9"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:PeerItemViewModel">
+                                <Border Classes="card" Padding="4,4,10,4">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
+                                      <Button Classes="subtle" Command="{Binding OpenCommand}" AutomationProperties.Name="{Binding Name}"
+                                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="10">
+                                       <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                        <Border Classes="token"><Viewbox Width="23" Height="23" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{Binding DeviceOs, Converter={StaticResource Glyph}, ConverterParameter=os}" /></Viewbox></Border>
+                                        <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Classes="title" Text="{Binding Name}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                                <Border Classes="badge" Grid.Column="1" IsVisible="{Binding HasUnread}">
+                                                    <TextBlock Text="{Binding Unread}" Foreground="White" FontSize="12"/>
+                                                </Border>
                                             </Grid>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-                    </ScrollViewer>
-                </Border>
-            </TabItem>
-            <TabItem Header="Плагины">
-                <ScrollViewer>
-                    <StackPanel Margin="16,8" MaxWidth="860" Spacing="10">
-                        <TextBlock Classes="section" Text="Управление плагинами" />
-                        <TextBlock Classes="muted" Text="Изменения вступят в силу после перезапуска Relaydo." TextWrapping="Wrap" />
-                        <SelectableTextBlock Text="{Binding ExtensionSummary}" TextWrapping="Wrap" />
-                        <StackPanel x:Name="PackageTools" />
-                        <ItemsControl ItemsSource="{Binding PluginItems}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="vm:PluginItemViewModel">
-                                    <Border Classes="card" Margin="0,0,0,8">
-                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                                            <StackPanel Spacing="4">
-                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
-                                                <TextBlock Text="{Binding Description}" TextWrapping="Wrap" />
-                                                <TextBlock Text="{Binding Status}" Classes="muted" TextWrapping="Wrap" />
-                                            </StackPanel>
-                                            <ToggleSwitch Grid.Column="1" IsChecked="{Binding Enabled, Mode=TwoWay}"
-                                                          IsEnabled="{Binding CanChange}" OnContent="Вкл." OffContent="Выкл."
-                                                          AutomationProperties.Name="{Binding Name}" VerticalAlignment="Center" />
-                                        </Grid>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
-            <TabItem Header="{Binding RelayTabHeader}" IsVisible="{Binding HasRelay}">
-                <ScrollViewer>
-                    <StackPanel Margin="16,8" Spacing="12" MaxWidth="800">
-                        <StackPanel Spacing="6" IsVisible="{Binding HasRelayRequests}">
-                            <TextBlock Text="Входящие запросы" Classes="section" />
-                            <ItemsControl ItemsSource="{Binding RelayRequests}">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="vm:RelayPairingRequestViewModel">
-                                        <Border Classes="card" Margin="0,0,0,6">
-                                            <StackPanel Spacing="6">
-                                                <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                <TextBlock Text="{Binding Detail}" Classes="muted" TextWrapping="Wrap" />
-                                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                                    <Button Content="Принять" Command="{Binding AcceptCommand}" Classes="accent" />
-                                                    <Button Content="Отклонить" Command="{Binding DeclineCommand}" />
-                                                </StackPanel>
-                                            </StackPanel>
-                                        </Border>
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                            <TextBlock Text="Доступные устройства" Classes="section" VerticalAlignment="Center" />
-                            <Button Grid.Column="1" Content="Обновить" Command="{Binding RefreshRelayCommand}" />
-                        </Grid>
-                        <TextBlock Text="{Binding RelayStatus}" TextWrapping="Wrap"
-                                   IsVisible="{Binding RelayStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                        <TextBlock Text="Пока нет доступных устройств. На промежуточном компьютере нужно разрешить вам ретрансляцию и опубликовать нужное устройство."
-                                   Classes="muted" TextWrapping="Wrap" IsVisible="{Binding !HasRelayedDevices}" />
-                        <ItemsControl ItemsSource="{Binding RelayedDevices}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate x:DataType="vm:RelayedDeviceViewModel">
-                                    <Border Classes="card" Margin="0,0,0,6">
-                                        <StackPanel Spacing="6">
-                                            <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                            <TextBlock Text="{Binding Detail}" Classes="muted" TextWrapping="Wrap" />
-                                            <Button Content="Запросить спаривание" Command="{Binding RequestCommand}" />
+                                            <WrapPanel ItemSpacing="7" LineSpacing="3">
+                                                <Ellipse Width="7" Height="7" Fill="#16BC89" VerticalAlignment="Center" IsVisible="{Binding IsOnline}"/>
+                                                <Ellipse Width="7" Height="7" Fill="{DynamicResource MutedBrush}" VerticalAlignment="Center" IsVisible="{Binding !IsOnline}"/>
+                                                <TextBlock Classes="detail" Text="{Binding StatusText}"/>
+                                                <TextBlock Classes="detail" Text="·"/>
+                                                <TextBlock Classes="detail" Text="{Binding Platform}"/>
+                                                <TextBlock Classes="detail" Text="{Binding PingText}"/>
+                                            </WrapPanel>
+                                            <TextBlock Classes="detail" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                         </StackPanel>
-                                    </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
-                </ScrollViewer>
-            </TabItem>
+                                        <Border Grid.Column="2" Background="{DynamicResource AccentSoftBrush}" CornerRadius="10" VerticalAlignment="Center" Padding="10,9">
+                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                    <TextBlock Classes="wideLabel" Text="{DynamicResource L.Open}" Foreground="{DynamicResource AccentBrush}" VerticalAlignment="Center"/>
+                                                    <Viewbox Width="17" Height="17" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.arrow}" /></Viewbox>
+                                                </StackPanel>
+                                        </Border>
+                                       </Grid>
+                                      </Button>
+                                      <Button Grid.Column="1" Classes="subtle square" VerticalAlignment="Center" AutomationProperties.Name="{DynamicResource L.PeerActions}">
+                                                <Viewbox Width="20" Height="20" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.more}" /></Viewbox>
+                                                <Button.Flyout>
+                                                    <Flyout>
+                                                        <StackPanel Spacing="7">
+                                                            <TextBlock Text="{Binding ShortId}" FontFamily="monospace" Classes="muted" HorizontalAlignment="Center"/>
+                                                            <Button Content="{DynamicResource L.Ping}" Command="{Binding PingCommand}" IsEnabled="{Binding IsOnline}" HorizontalAlignment="Stretch"/>
+                                                            <Button Content="{DynamicResource L.Remove}" Command="{Binding RemoveCommand}" Classes="danger" HorizontalAlignment="Stretch"/>
+                                                        </StackPanel>
+                                                    </Flyout>
+                                                </Button.Flyout>
+                                      </Button>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+                <StackPanel Spacing="10" IsVisible="{Binding HasAvailableDevices}">
+                    <TextBlock Text="{DynamicResource L.Available}" Classes="section" />
+                    <ItemsControl ItemsSource="{Binding AvailableDevices}">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="9"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:AvailableDeviceViewModel">
+                                <Border Classes="card">
+                                    <Grid Classes="available" ColumnDefinitions="*,Auto" ColumnSpacing="14" RowDefinitions="Auto,Auto" RowSpacing="0">
+                                        <Grid Classes="identity" ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                            <Border Classes="token">
+                                                <Viewbox Width="22" Height="22"><Path Classes="glyph" Data="{Binding DeviceOs, Converter={StaticResource Glyph}, ConverterParameter=os}"/></Viewbox>
+                                            </Border>
+                                            <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                                                <TextBlock Classes="title" Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Classes="detail" Text="{Binding Detail}" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding Origin}" Foreground="{DynamicResource AccentBrush}" FontSize="13" TextWrapping="Wrap" IsVisible="{Binding !HasAlternatives}"/>
+                                                <ComboBox IsVisible="{Binding HasAlternatives}" ItemsSource="{Binding RouteNames}" SelectedIndex="{Binding RouteIndex, Mode=TwoWay}"
+                                                          AutomationProperties.Name="{DynamicResource L.ViaDevice}" HorizontalAlignment="Left" MaxWidth="340" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <WrapPanel Classes="pairActions" ItemSpacing="7" LineSpacing="6" VerticalAlignment="Center">
+                                            <Button Classes="soft" Content="{DynamicResource L.AskPair}" IsVisible="{Binding HasRoutes}" Command="{Binding RequestCommand}" />
+                                            <Button Classes="choosePeer" Content="{DynamicResource L.EnterCode}" IsVisible="{Binding HasDirect}" Command="{Binding ChooseCommand}" />
+                                        </WrapPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+          </TabItem>
+          <!-- 1: one device -->
+          <TabItem Header="{Binding DeviceTabHeader}" IsVisible="{Binding HasSelectedDevice}">
+              <Border DataContext="{Binding SelectedDevice}">
+               <Grid x:Name="DevicePage" x:DataType="vm:DeviceViewModel" RowDefinitions="Auto,*" RowSpacing="12" Background="Transparent">
+                  <StackPanel Spacing="10">
+                      <TextBlock Classes="detail" TextTrimming="CharacterEllipsis">
+                                  <Run Text="{Binding Platform}" /><Run Text="{DynamicResource L.MidCode}" /><Run Text="{Binding ShortId}" FontFamily="monospace" />
+                                  <Run Text=" · " /><Run Text="{Binding StatusText}" />
+                      </TextBlock>
+                      <Border Classes="switcher" MaxWidth="1120" HorizontalAlignment="Stretch">
+                       <UniformGrid Rows="1">
+                        <Button x:Name="ToolActions" Classes="tool subtle" AutomationProperties.Name="{DynamicResource L.Overview}">
+                            <StackPanel Classes="toolLabel">
+                                <Viewbox Width="18" Height="18"><Path Classes="glyph" Data="{StaticResource I.desktop}"/></Viewbox>
+                                <TextBlock Classes="toolText" Text="{DynamicResource L.Overview}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="ToolChat" Classes="tool subtle" AutomationProperties.Name="{DynamicResource L.Chat}">
+                            <StackPanel Classes="toolLabel">
+                                <Grid><Viewbox Width="18" Height="18"><Path Classes="glyph" Data="{StaticResource I.chat}"/></Viewbox><Ellipse Width="8" Height="8" Fill="{DynamicResource AccentBrush}" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-2,-4,0" IsVisible="{Binding HasUnread}"/></Grid>
+                                <TextBlock Classes="toolText" Text="{DynamicResource L.Chat}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="ToolFiles" Classes="tool subtle" AutomationProperties.Name="{DynamicResource L.FileSection}">
+                            <StackPanel Classes="toolLabel">
+                                <Viewbox Width="18" Height="18"><Path Classes="glyph" Data="{StaticResource I.folder}"/></Viewbox>
+                                <TextBlock Classes="toolText" Text="{DynamicResource L.FileSection}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="ToolClipboard" Classes="tool subtle" AutomationProperties.Name="{DynamicResource L.ClipTitle}">
+                            <StackPanel Classes="toolLabel">
+                                <Viewbox Width="18" Height="18"><Path Classes="glyph" Data="{StaticResource I.clipboard}"/></Viewbox>
+                                <TextBlock Classes="toolText" Text="{DynamicResource L.ClipTitle}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="ToolAccess" Classes="tool subtle" AutomationProperties.Name="{DynamicResource L.Rights}">
+                            <StackPanel Classes="toolLabel">
+                                <Viewbox Width="18" Height="18"><Path Classes="glyph" Data="{StaticResource I.shield}"/></Viewbox>
+                                <TextBlock Classes="toolText" Text="{DynamicResource L.Rights}" VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                       </UniformGrid>
+                      </Border>
+                  </StackPanel>
+                  <Grid Grid.Row="1" x:Name="Workspace" ColumnSpacing="16" MaxWidth="1120">
+                    <DockPanel x:Name="ChatPane" Grid.Column="1">
+                       <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+                           <TextBlock Text="{DynamicResource L.Chat}" Classes="section" VerticalAlignment="Center"/>
+                           <Button Grid.Column="1" Classes="subtle square" ToolTip.Tip="{DynamicResource L.ClearChat}" AutomationProperties.Name="{DynamicResource L.ClearChat}">
+                               <Viewbox Width="17" Height="17"><Path Classes="glyph" Data="{StaticResource I.remove}"/></Viewbox>
+                               <Button.Flyout>
+                                   <Flyout><Button Content="{DynamicResource L.ClearChat}" Classes="danger" Command="{Binding ClearChatCommand}"/></Flyout>
+                               </Button.Flyout>
+                           </Button>
+                       </Grid>
+                          <Grid DockPanel.Dock="Bottom" IsVisible="{Binding HasChat}" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,8,0,0">
+                              <TextBox x:Name="DraftBox" Text="{Binding Draft}" PlaceholderText="{DynamicResource L.Draft}"
+                                       AcceptsReturn="False" TextWrapping="Wrap" MaxHeight="120" />
+                              <Button Grid.Column="1" Classes="primary" ToolTip.Tip="{DynamicResource L.Send}" AutomationProperties.Name="{DynamicResource L.Send}" Height="42" Command="{Binding SendCommand}" VerticalAlignment="Bottom">
+                                    <Viewbox Width="20" Height="20" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.send}" /></Viewbox>
+                                </Button>
+                          </Grid>
+                          <Border Classes="card" Padding="8" IsVisible="{Binding HasChat}">
+                              <ScrollViewer x:Name="ChatScroll">
+                                  <ItemsControl ItemsSource="{Binding Messages}">
+                                      <ItemsControl.ItemTemplate>
+                                          <DataTemplate x:DataType="vm:ChatItemViewModel">
+                                              <Border Classes="bubble" Classes.out="{Binding IsOutgoing}">
+                                                  <StackPanel Spacing="2">
+                                                      <SelectableTextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+                                                      <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
+                                                          <TextBlock Text="{Binding TimeText}" FontSize="11" Opacity="0.6" />
+                                                          <TextBlock Text="{Binding StateText}" FontSize="11" Opacity="0.6" TextWrapping="Wrap" />
+                                                          <Button Content="{DynamicResource L.Retry}" FontSize="11" Padding="6,0"
+                                                                  Command="{Binding RetryCommand}" IsVisible="{Binding CanRetry}" />
+                                                      </StackPanel>
+                                                  </StackPanel>
+                                              </Border>
+                                          </DataTemplate>
+                                      </ItemsControl.ItemTemplate>
+                                  </ItemsControl>
+                              </ScrollViewer>
+                          </Border>
+                      </DockPanel>
+                    <ScrollViewer x:Name="DeviceTools">
+                      <StackPanel x:Name="ToolCards" Spacing="12">
+                              <Border x:Name="ActionCard" Classes="card" IsVisible="{Binding CanViewScreen}">
+                                  <StackPanel Spacing="8">
+                                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9" Margin="0,0,0,5">
+                                          <Viewbox Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph" Stroke="{DynamicResource AccentBrush}" Data="{StaticResource I.desktop}" /></Viewbox>
+                                          <TextBlock Text="{DynamicResource L.ScreenTitle}" Classes="title" Grid.Column="1"/>
+                                      </Grid>
+                                      <Button Classes="viewScreen primary" IsVisible="{Binding CanViewScreen}"
+                                              IsEnabled="{Binding IsOnline}" HorizontalAlignment="Stretch"
+                                              HorizontalContentAlignment="Stretch" Padding="16,12">
+                                          <TextBlock Text="{DynamicResource L.RequestView}" HorizontalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                      </Button>
+                                      <Button Classes="viewScreen controlScreen" IsVisible="{Binding CanControl}" IsEnabled="{Binding IsOnline}"
+                                              HorizontalAlignment="Stretch" Padding="12,10"><TextBlock Text="{Binding ControlLabel}" TextWrapping="Wrap" TextAlignment="Center"/></Button>
+                                      <ComboBox IsVisible="{Binding SupportsFullHD}" SelectedIndex="{Binding Quality, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                                          <ComboBoxItem Content="{DynamicResource L.Automatic}" />
+                                          <ComboBoxItem Content="{DynamicResource L.FullHD}" />
+                                          <ComboBoxItem Content="{DynamicResource L.HD}" />
+                                          <ComboBoxItem Content="{DynamicResource L.Economy}" />
+                                      </ComboBox>
+                                      <CheckBox IsVisible="{Binding CanListen}" Content="{DynamicResource L.Listen}" IsChecked="{Binding Listen, Mode=TwoWay}" />
+                          </StackPanel>
+                      </Border>
+                      <Border x:Name="AppCard" Classes="card">
+                          <StackPanel Spacing="8">
+                              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                  <TextBlock Classes="title" Text="{DynamicResource L.Actions}" VerticalAlignment="Center"/>
+                                  <Button Grid.Column="1" Classes="subtle square" ToolTip.Tip="{DynamicResource L.RefreshList}" AutomationProperties.Name="{DynamicResource L.RefreshList}" Command="{Binding RefreshActionsCommand}" IsEnabled="{Binding IsOnline}">
+                                      <Viewbox Width="18" Height="18"><Path Classes="glyph" Data="{StaticResource I.refresh}"/></Viewbox>
+                                  </Button>
+                              </Grid>
+                                      <TextBlock Text="{Binding ActionStatus}" Classes="muted" TextWrapping="Wrap"
+                                                 IsVisible="{Binding ActionStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                      <ItemsControl ItemsSource="{Binding PendingActions}">
+                                          <ItemsControl.ItemTemplate>
+                                              <DataTemplate x:DataType="vm:FunctionAccessViewModel">
+                                                  <Button Command="{Binding RequestCommand}" HorizontalAlignment="Stretch" Margin="0,3" HorizontalContentAlignment="Stretch">
+                                                      <StackPanel>
+                                                          <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                                                          <TextBlock Text="{DynamicResource L.RequestAccess}" Classes="muted" FontSize="12" />
+                                                      </StackPanel>
+                                                  </Button>
+                                              </DataTemplate>
+                                          </ItemsControl.ItemTemplate>
+                                      </ItemsControl>
+                                      <ItemsControl ItemsSource="{Binding RemoteActions}">
+                                          <ItemsControl.ItemTemplate>
+                                              <DataTemplate x:DataType="vm:RemoteActionViewModel">
+                                                  <StackPanel Margin="0,4,0,8">
+                                                      <Button Classes="openApp soft" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                                              IsVisible="{Binding HasLayout}" MinHeight="52">
+                                                          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                              <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                              <TextBlock Grid.Column="1" Text="→" FontSize="20" />
+                                                          </Grid>
+                                                      </Button>
+                                                      <Button Classes="openPrivate"  IsVisible="{Binding CanOpenPrivate}" Margin="0,6,0,0" ><TextBlock Text="{DynamicResource L.Personal}" TextWrapping="Wrap" /></Button>
+                                                      <StackPanel Spacing="6" IsVisible="{Binding !HasLayout}">
+                                                          <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                                                          <ItemsControl ItemsSource="{Binding Fields}">
+                                                              <ItemsControl.ItemTemplate>
+                                                                  <DataTemplate x:DataType="vm:ActionFieldViewModel">
+                                                                      <StackPanel Spacing="4" Margin="0,3">
+                                                                          <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
+                                                                          <TextBox Text="{Binding Text, Mode=TwoWay}" IsVisible="{Binding Edit}" />
+                                                                          <ToggleSwitch IsChecked="{Binding Flag, Mode=TwoWay}" IsVisible="{Binding Switch}" />
+                                                                          <ComboBox ItemsSource="{Binding Options}" SelectedItem="{Binding Text, Mode=TwoWay}"
+                                                                                    IsVisible="{Binding Select}" HorizontalAlignment="Stretch" />
+                                                                      </StackPanel>
+                                                                  </DataTemplate>
+                                                              </ItemsControl.ItemTemplate>
+                                                          </ItemsControl>
+                                                          <TextBox IsVisible="{Binding Raw}" Text="{Binding Input, Mode=TwoWay}" AcceptsReturn="True" MaxHeight="120"
+                                                                   TextWrapping="Wrap" PlaceholderText="{DynamicResource L.Parameters}" />
+                                                          <Button Command="{Binding InvokeCommand}" Content="{Binding StartLabel}" IsVisible="{Binding !Running}" />
+                                                          <Button Command="{Binding CancelCommand}" Content="{DynamicResource L.Stop}" IsVisible="{Binding CanStop}" />
+                                                          <ScrollViewer MaxHeight="180">
+                                                              <SelectableTextBlock Text="{Binding Output}" TextWrapping="Wrap" />
+                                                          </ScrollViewer>
+                                                      </StackPanel>
+                                                          <Expander IsVisible="{Binding ShowAutomation}" Header="{DynamicResource L.Automation}" HorizontalAlignment="Stretch">
+                                                              <StackPanel Spacing="6">
+                                                                  <ComboBox ItemsSource="{Binding Triggers}" SelectedIndex="{Binding Index, Mode=TwoWay}" HorizontalAlignment="Stretch" />
+                                                                  <Button Command="{Binding SaveCommand}" Content="{DynamicResource L.SaveRule}" />
+                                                                  <TextBlock Text="{Binding Status}" TextWrapping="Wrap" />
+                                                              </StackPanel>
+                                                          </Expander>
+                                                  </StackPanel>
+                                              </DataTemplate>
+                                          </ItemsControl.ItemTemplate>
+                                      </ItemsControl>
+                                  </StackPanel>
+                              </Border>
+                      </StackPanel>
+                    </ScrollViewer>
+                    <ScrollViewer x:Name="FileTools" IsVisible="False">
+                      <StackPanel Spacing="12">
+                              <Border Classes="card" IsVisible="{Binding HasFiles}">
+                                  <StackPanel Spacing="8">
+                                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9" Margin="0,0,0,5">
+                                          <Viewbox Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph" Stroke="{DynamicResource AccentBrush}" Data="{StaticResource I.files}" /></Viewbox>
+                                          <TextBlock Text="{DynamicResource L.Send}" Classes="title" Grid.Column="1"/>
+                                      </Grid>
+                                      <TextBlock IsVisible="{OnPlatform Default=True, Android=False}" Classes="muted" Text="{DynamicResource L.DragHint}" />
+                                      <WrapPanel ItemSpacing="8" LineSpacing="6">
+                                          <Button Classes="soft" Content="{DynamicResource L.Files}" Command="{Binding SendFilesCommand}" />
+                                          <Button Content="{DynamicResource L.Folder}" Command="{Binding SendFolderCommand}" />
+                                      </WrapPanel>
+                                  </StackPanel>
+                              </Border>
+
+                              <Border Classes="card" IsVisible="{Binding HasSharedFolders}">
+                                  <StackPanel Spacing="8">
+                                      <Grid ColumnDefinitions="*,Auto">
+                                          <TextBlock Text="{DynamicResource L.PeerFolders}" TextWrapping="Wrap" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                          <Button Grid.Column="1" Content="{DynamicResource L.Refresh}" Command="{Binding LoadRootsCommand}" />
+                                      </Grid>
+                                      <Button IsVisible="{Binding AskBrowse}" Command="{Binding AskBrowseCommand}"  ><TextBlock Text="{DynamicResource L.RequestBrowse}" TextWrapping="Wrap" /></Button>
+                                      <ComboBox ItemsSource="{Binding Roots}" SelectedItem="{Binding SelectedRoot}"
+                                                HorizontalAlignment="Stretch" PlaceholderText="{DynamicResource L.RefreshHint}">
+                                          <ComboBox.ItemTemplate>
+                                              <DataTemplate x:DataType="p:SharedRoot">
+                                                  <TextBlock Text="{Binding Name}" />
+                                              </DataTemplate>
+                                          </ComboBox.ItemTemplate>
+                                      </ComboBox>
+                                      <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                          <Button Content="↑" Command="{Binding UpCommand}" Padding="10,2" />
+                                          <TextBlock Grid.Column="1" Text="{Binding RemotePathText}" VerticalAlignment="Center"
+                                                     TextTrimming="CharacterEllipsis" />
+                                          <Button Grid.Column="2" Content="{DynamicResource L.RefreshFolder}" Command="{Binding RefreshDirectoryCommand}" IsEnabled="{Binding HasRoot}" />
+                                      </Grid>
+                                      <ProgressBar IsIndeterminate="True" IsVisible="{Binding RemoteBusy}" />
+                                      <TextBlock Text="{Binding RemoteMessage}" Classes="muted"
+                                                 IsVisible="{Binding RemoteMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                      <ItemsControl ItemsSource="{Binding Entries}">
+                                          <ItemsControl.ItemTemplate>
+                                              <DataTemplate x:DataType="vm:RemoteEntryViewModel">
+                                                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Margin="0,2">
+                                                      <TextBlock Text="{Binding Icon}" VerticalAlignment="Center" />
+                                                      <StackPanel Grid.Column="1">
+                                                          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                                          <TextBlock FontSize="11" Opacity="0.6">
+                                                              <Run Text="{Binding SizeText}" /><Run Text=" " /><Run Text="{Binding ModifiedText}" />
+                                                          </TextBlock>
+                                                      </StackPanel>
+                                                      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4">
+                                                          <Button Content="{DynamicResource L.Open}" Command="{Binding OpenCommand}" IsVisible="{Binding IsDirectory}" Padding="6,2" />
+                                                          <Button Content="{DynamicResource L.Download}" Command="{Binding DownloadCommand}" Padding="6,2" />
+                                                      </StackPanel>
+                                                  </Grid>
+                                              </DataTemplate>
+                                          </ItemsControl.ItemTemplate>
+                                      </ItemsControl>
+                                      <WrapPanel ItemSpacing="8" LineSpacing="6">
+                                          <Button Content="{DynamicResource L.DownloadFolder}" Command="{Binding DownloadFolderCommand}" IsVisible="{Binding HasRoot}" />
+                                          <Button Content="{DynamicResource L.Upload}" Command="{Binding UploadCommand}" IsVisible="{Binding CanUpload}" />
+                                      </WrapPanel>
+                                  </StackPanel>
+                              </Border>
+                      </StackPanel>
+                    </ScrollViewer>
+                    <ScrollViewer x:Name="AccessTools" IsVisible="False">
+                      <StackPanel Spacing="12">
+                              <Border Classes="card">
+                                  <StackPanel Spacing="6">
+                                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9" Margin="0,0,0,5">
+                                          <Viewbox Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph" Stroke="{DynamicResource AccentBrush}" Data="{StaticResource I.shield}" /></Viewbox>
+                                          <TextBlock Text="{DynamicResource L.Permissions}" Classes="title" Grid.Column="1"/>
+                                      </Grid>
+                                      <TextBlock Text="{DynamicResource L.AllowPeerHint}" Classes="muted" />
+                                      <TextBlock Text="{DynamicResource L.ScreenTitle}" Classes="title" Margin="0,10,0,0" IsVisible="{Binding CanShareScreen}" />
+                                      <CheckBox IsVisible="{Binding CanShareScreen}" IsChecked="{Binding AllowScreen, Mode=TwoWay}">
+                                          <TextBlock Text="{DynamicResource L.View}" TextWrapping="Wrap" />
+                                      </CheckBox>
+                                      <CheckBox IsVisible="{Binding CanHostControl}" IsEnabled="{Binding AllowScreen}" IsChecked="{Binding AllowControl, Mode=TwoWay}">
+                                          <TextBlock Text="{DynamicResource L.Control}" TextWrapping="Wrap" />
+                                      </CheckBox>
+                                      <CheckBox IsVisible="{Binding CanHostAudio}" IsEnabled="{Binding AllowScreen}" IsChecked="{Binding AllowAudio, Mode=TwoWay}"><TextBlock Text="{DynamicResource L.Audio}" TextWrapping="Wrap" /></CheckBox>
+                                      <StackPanel Margin="16,0,0,6" IsVisible="{Binding AllowScreen}">
+                                          <CheckBox IsChecked="{Binding AlwaysView, Mode=TwoWay}"><TextBlock Text="{DynamicResource L.AlwaysView}" TextWrapping="Wrap" /></CheckBox>
+                                          <CheckBox IsVisible="{Binding AllowControl}" IsEnabled="{Binding AlwaysView}" IsChecked="{Binding AlwaysControl, Mode=TwoWay}"><TextBlock Text="{DynamicResource L.AlwaysControl}" TextWrapping="Wrap" /></CheckBox>
+                                          <CheckBox IsVisible="{Binding AllowAudio}" IsEnabled="{Binding AlwaysView}" IsChecked="{Binding AlwaysAudio, Mode=TwoWay}"><TextBlock Text="{DynamicResource L.AlwaysAudio}" TextWrapping="Wrap" /></CheckBox>
+                                          <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource L.AlwaysHint}" />
+                                      </StackPanel>
+                                      <StackPanel IsVisible="{Binding HasControlSettings}" Spacing="6">
+                                          <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource L.AccessibilityHint}" />
+                                          <Button Classes="controlSettings" Content="{DynamicResource L.Accessibility}" />
+                                      </StackPanel>
+                                      <TextBlock Text="{DynamicResource L.Plugins}" Classes="title" Margin="0,10,0,0" IsVisible="{Binding HasActionGrants}"/>
+                                      <ItemsControl ItemsSource="{Binding ActionGrants}">
+                                          <ItemsControl.ItemTemplate>
+                                              <DataTemplate x:DataType="vm:ActionGrantViewModel">
+                                                  <StackPanel>
+                                                      <CheckBox IsChecked="{Binding Allowed, Mode=TwoWay}">
+                                                          <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                                                      </CheckBox>
+                                                      <CheckBox Margin="20,0,0,4" IsVisible="{Binding IsChat}" IsEnabled="{Binding Allowed}"
+                                                                IsChecked="{Binding Shared, Mode=TwoWay}">
+                                                          <TextBlock Text="{DynamicResource L.SharedChats}" TextWrapping="Wrap" />
+                                                      </CheckBox>
+                                                  </StackPanel>
+                                              </DataTemplate>
+                                          </ItemsControl.ItemTemplate>
+                                      </ItemsControl>
+                                      <TextBlock Text="{DynamicResource L.Exchange}" Classes="title" Margin="0,10,0,0" IsVisible="{Binding HasExchange}"/>
+                                      <CheckBox IsVisible="{Binding HasChat}" IsChecked="{Binding AllowMessages}"><TextBlock Text="{DynamicResource L.ReceiveMessages}" TextWrapping="Wrap" /></CheckBox>
+                                          <CheckBox IsVisible="{Binding HasClipboard}" IsChecked="{Binding AllowClipboard}">
+                                              <StackPanel>
+                                                  <TextBlock Text="{DynamicResource L.ReadClipboard}" TextWrapping="Wrap" IsVisible="{OnPlatform Default=True, Android=False}" />
+                                                  <TextBlock Text="{DynamicResource L.AllowClipboard}" TextWrapping="Wrap" IsVisible="{OnPlatform Default=False, Android=True}" />
+                                              </StackPanel>
+                                          </CheckBox>
+                                      <CheckBox IsVisible="{Binding HasFiles}" IsChecked="{Binding AllowReceiveFiles}"><TextBlock Text="{DynamicResource L.ReceiveFiles}" TextWrapping="Wrap" /></CheckBox>
+                                      <CheckBox IsVisible="{Binding HasSharedFolders}" IsChecked="{Binding AllowBrowse}"><TextBlock Text="{DynamicResource L.Browse}" TextWrapping="Wrap" /></CheckBox>
+                                      <Border IsVisible="{OnPlatform Default=True, Android=False}">
+                                          <CheckBox IsVisible="{Binding HasSharedFolders}" IsChecked="{Binding AllowWrite}"><TextBlock Text="{DynamicResource L.Write}" TextWrapping="Wrap" /></CheckBox>
+                                      </Border>
+                                  </StackPanel>
+                              </Border>
+
+                              <Border Classes="card" IsVisible="{Binding HasRelay}">
+                                  <StackPanel Spacing="6">
+                                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9" Margin="0,0,0,5">
+                                          <Viewbox Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph" Stroke="{DynamicResource AccentBrush}" Data="{StaticResource I.relay}" /></Viewbox>
+                                          <TextBlock Text="{DynamicResource L.Visibility}" Classes="title" Grid.Column="1"/>
+                                      </Grid>
+                                      <CheckBox IsVisible="{Binding HasRelay}" IsChecked="{Binding AllowRelay}"><TextBlock Text="{DynamicResource L.Relay}" TextWrapping="Wrap" /></CheckBox>
+                                      <CheckBox IsChecked="{Binding ShareViaRelay}"><TextBlock Text="{DynamicResource L.Share}" TextWrapping="Wrap" /></CheckBox>
+                                      <TextBlock Text="{DynamicResource L.ShareHint}" Classes="muted" TextWrapping="Wrap" />
+                                      <Button IsVisible="{Binding AskRelay}" Command="{Binding AskRelayCommand}" HorizontalAlignment="Stretch">
+                                          <TextBlock Text="{DynamicResource L.RequestRelay}" TextWrapping="Wrap" />
+                                      </Button>
+                                      <Button IsVisible="{Binding AskVisibility}" Command="{Binding AskVisibilityCommand}" HorizontalAlignment="Stretch">
+                                          <TextBlock Text="{DynamicResource L.RequestVisibility}" TextWrapping="Wrap" />
+                                      </Button>
+                                  </StackPanel>
+                              </Border>
+                      </StackPanel>
+                    </ScrollViewer>
+                    <ScrollViewer x:Name="ClipTools" IsVisible="False">
+                              <Border x:Name="ClipboardCard" Classes="card" VerticalAlignment="Top" IsVisible="{Binding HasClipboard}">
+                                  <StackPanel Spacing="8">
+                                      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9" Margin="0,0,0,5">
+                                          <Viewbox Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph" Stroke="{DynamicResource AccentBrush}" Data="{StaticResource I.clipboard}" /></Viewbox>
+                                          <TextBlock Text="{DynamicResource L.DeviceClipboard}" Classes="title" Grid.Column="1"/>
+                                      </Grid>
+                                      <TextBlock Classes="muted" IsVisible="{OnPlatform Default=False, Android=True}"
+                                                 Text="{DynamicResource L.CopyHint}" />
+                                      <WrapPanel ItemSpacing="8" LineSpacing="4">
+                                          <Button Classes="soft" Content="{DynamicResource L.Read}" Command="{Binding ReadClipboardCommand}" IsEnabled="{Binding IsOnline}" />
+                                          <Button Content="{DynamicResource L.Copy}" Command="{Binding CopyClipboardCommand}" IsEnabled="{Binding HasClipboardSnapshot}" />
+                                      </WrapPanel>
+                                      <TextBlock Text="{Binding ClipboardSummary}" Classes="muted" TextWrapping="Wrap" />
+                                      <Image Source="{Binding ClipboardImage}" IsVisible="{Binding HasClipboardImage}"
+                                             MaxHeight="180" Stretch="Uniform" HorizontalAlignment="Left"
+                                             AutomationProperties.Name="{DynamicResource L.Image}" />
+                                      <ScrollViewer MaxHeight="120">
+                                          <ItemsControl ItemsSource="{Binding ClipboardPaths}">
+                                              <ItemsControl.ItemTemplate>
+                                                  <DataTemplate x:DataType="x:String">
+                                                      <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+                                                  </DataTemplate>
+                                              </ItemsControl.ItemTemplate>
+                                          </ItemsControl>
+                                      </ScrollViewer>
+                                      <ScrollViewer MaxHeight="120" IsVisible="{Binding ClipboardPreview, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                          <TextBlock Text="{Binding ClipboardPreview}" TextWrapping="Wrap" />
+                                      </ScrollViewer>
+                                  </StackPanel>
+                              </Border>
+                    </ScrollViewer>
+                  </Grid>
+                      <!-- Shown while files are dragged over the page -->
+                      <Border Grid.RowSpan="2" IsVisible="{Binding DropHint}" Background="#80000000" CornerRadius="8">
+                          <TextBlock Text="{DynamicResource L.Drop}" Foreground="White" FontSize="22"
+                                     HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      </Border>
+                  </Grid>
+              </Border>
+          </TabItem>
+
+          <!-- 2: transfers -->
+          <TabItem Header="{Binding TransfersHeader}" IsVisible="{Binding HasTransfers}">
+              <Border DataContext="{Binding Transfers}">
+                  <DockPanel x:DataType="vm:TransfersViewModel">
+                      <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,0,0,8">
+                          <TextBlock Classes="muted" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" IsVisible="{OnPlatform Default=True, Android=False}">
+                              <Run Text="{DynamicResource L.SavedTo}" /><Run Text="{Binding ReceiveDirectory}" />
+                          </TextBlock>
+                          <Button Padding="10,8" Grid.Column="1" Content="{DynamicResource L.Inbox}" Command="{Binding OpenInboxCommand}" />
+                          <Button Padding="10,8" Grid.Column="2" Content="{DynamicResource L.Clear}" Command="{Binding ClearCommand}" />
+                      </Grid>
+                      <Border DockPanel.Dock="Top" Classes="card" Padding="20,32" IsVisible="{Binding IsEmpty}" Margin="0,10">
+                            <StackPanel Spacing="12">
+                                <Border Classes="token" HorizontalAlignment="Center"><Viewbox Width="22" Height="22" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.files}" /></Viewbox></Border>
+                                <TextBlock Text="{DynamicResource L.TransfersEmpty}" Classes="title" TextAlignment="Center" />
+                                <TextBlock Classes="muted" Text="{DynamicResource L.NoTransfers}" HorizontalAlignment="Center" MaxWidth="420" TextAlignment="Center"/>
+                                <Button x:Name="ChooseRecipient" Classes="soft" HorizontalAlignment="Center" Content="{DynamicResource L.ChooseRecipient}"/>
+                            </StackPanel>
+                        </Border>
+                      <ScrollViewer>
+                          <ItemsControl ItemsSource="{Binding Items}">
+                              <ItemsControl.ItemsPanel>
+                                  <ItemsPanelTemplate>
+                                      <StackPanel Spacing="8" />
+                                  </ItemsPanelTemplate>
+                              </ItemsControl.ItemsPanel>
+                              <ItemsControl.ItemTemplate>
+                                  <DataTemplate x:DataType="vm:TransferItemViewModel">
+                                      <Border Classes="card">
+                                          <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="4">
+                                              <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                              <TextBlock Grid.Column="1" Text="{Binding StateText}" Classes="muted" TextWrapping="Wrap" MaxWidth="190" />
+                                              <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding Subtitle}" Classes="muted" />
+                                              <ProgressBar Grid.Row="2" Grid.ColumnSpan="2" Value="{Binding Progress}" Maximum="100" Height="5" Margin="0,7" />
+                                              <TextBlock Grid.Row="3" Text="{Binding ProgressText}" Classes="muted" />
+                                              <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                                  <Button Content="{DynamicResource L.Show}" Command="{Binding OpenCommand}" IsVisible="{Binding CanOpen}" />
+                                                  <Button Content="{DynamicResource L.CancelTransfer}" Command="{Binding CancelCommand}" IsVisible="{Binding CanCancel}" />
+                                              </StackPanel>
+                                          </Grid>
+                                      </Border>
+                                  </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                      </ScrollViewer>
+                  </DockPanel>
+              </Border>
+          </TabItem>
+
+          <!-- 3: what this device shares -->
+          <TabItem Header="{DynamicResource L.Shared}" IsVisible="{Binding HasSharedFolders}">
+              <Border DataContext="{Binding SharedFolders}">
+                  <ScrollViewer x:DataType="vm:SharedFoldersViewModel">
+                      <StackPanel Spacing="12" MaxWidth="1120">
+                          <TextBlock Classes="muted" IsVisible="{OnPlatform Default=False, Android=True}"
+                                     Text="{DynamicResource L.AndroidFolders}" />
+                          <Border Classes="card" IsVisible="{OnPlatform Default=True, Android=False}">
+                              <StackPanel Spacing="8">
+                                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9" Margin="0,0,0,5">
+                                          <Viewbox Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph" Stroke="{DynamicResource AccentBrush}" Data="{StaticResource I.folder}" /></Viewbox>
+                                          <TextBlock Text="{DynamicResource L.ReceivePath}" Classes="title" Grid.Column="1"/>
+                                      </Grid>
+                                  <SelectableTextBlock Text="{Binding ReceiveDirectory}" TextWrapping="Wrap" />
+                                  <WrapPanel ItemSpacing="8" LineSpacing="6">
+                                      <Button Content="{DynamicResource L.Change}" Command="{Binding ChangeReceiveCommand}" />
+                                      <Button Content="{DynamicResource L.Default}" Command="{Binding ResetReceiveCommand}" />
+                                  </WrapPanel>
+                              </StackPanel>
+                          </Border>
+
+                          <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Text="{DynamicResource L.MyFolders}" Classes="section" TextWrapping="Wrap" />
+                              <Button Grid.Column="1" Content="{DynamicResource L.AddFolder}" Command="{Binding AddCommand}" Classes="primary" />
+                          </Grid>
+                          <TextBlock Classes="muted"
+                                     IsVisible="{OnPlatform Default=True, Android=False}" Text="{DynamicResource L.FolderHint}" />
+                          <Border Classes="card" Padding="20,32" IsVisible="{Binding IsEmpty}">
+                              <StackPanel Spacing="12">
+                                  <Border Classes="token" HorizontalAlignment="Center"><Viewbox Width="24" Height="24" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.folder}" /></Viewbox></Border>
+                                  <TextBlock Classes="title" TextAlignment="Center" Text="{DynamicResource L.NoShares}"/>
+                              </StackPanel>
+                          </Border>
+                          <ItemsControl ItemsSource="{Binding Items}">
+                              <ItemsControl.ItemsPanel>
+                                  <ItemsPanelTemplate>
+                                      <StackPanel Spacing="8" />
+                                  </ItemsPanelTemplate>
+                              </ItemsControl.ItemsPanel>
+                              <ItemsControl.ItemTemplate>
+                                  <DataTemplate x:DataType="vm:SharedFolderItemViewModel">
+                                      <Border Classes="card">
+                                          <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="6">
+                                              <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                                              <WrapPanel Grid.Row="2" Grid.ColumnSpan="2" ItemSpacing="8" LineSpacing="4">
+                                                  <CheckBox IsVisible="{OnPlatform Default=True, Android=False}" Content="{DynamicResource L.Writable}" IsChecked="{Binding Writable}" />
+                                                  <Button Content="{DynamicResource L.Open}" Command="{Binding OpenCommand}" />
+                                                  <Button Content="{DynamicResource L.RemoveFolder}" Command="{Binding RemoveCommand}" />
+                                              </WrapPanel>
+                                              <TextBlock Grid.Row="1" IsVisible="{OnPlatform Default=True, Android=False}" Text="{Binding Path}" Classes="muted" TextTrimming="CharacterEllipsis" />
+                                              <StackPanel Grid.Row="3" Grid.ColumnSpan="2" Spacing="6">
+                                                  <TextBlock Text="{Binding AudienceText}" Classes="muted" TextWrapping="Wrap" />
+                                                  <ComboBox SelectedIndex="{Binding AccessMode, Mode=TwoWay}" AutomationProperties.Name="{DynamicResource L.Access}">
+                                                      <ComboBoxItem Content="{DynamicResource L.SelectedOnly}" />
+                                                      <ComboBoxItem Content="{DynamicResource L.Everyone}" />
+                                                      <ComboBoxItem Content="{DynamicResource L.PerDevice}" />
+                                                  </ComboBox>
+                                                  <ItemsControl ItemsSource="{Binding Devices}" IsVisible="{Binding SelectDevices}">
+                                                      <ItemsControl.ItemsPanel>
+                                                          <ItemsPanelTemplate><WrapPanel ItemSpacing="12" LineSpacing="4" /></ItemsPanelTemplate>
+                                                      </ItemsControl.ItemsPanel>
+                                                      <ItemsControl.ItemTemplate>
+                                                          <DataTemplate x:DataType="vm:SharedFolderPeerViewModel">
+                                                              <CheckBox IsChecked="{Binding Selected, Mode=TwoWay}"><TextBlock Text="{Binding Name}" TextWrapping="Wrap" /></CheckBox>
+                                                          </DataTemplate>
+                                                      </ItemsControl.ItemTemplate>
+                                                  </ItemsControl>
+                                              </StackPanel>
+                                          </Grid>
+                                      </Border>
+                                  </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                      </StackPanel>
+                  </ScrollViewer>
+              </Border>
+          </TabItem>
+          <TabItem Header="{DynamicResource L.Plugins}">
+              <ScrollViewer x:Name="PluginScroll">
+                  <StackPanel MaxWidth="1120" Spacing="12">
+                      <StackPanel x:Name="PackageTools" />
+                      <StackPanel x:Name="BuiltinTools" Spacing="12">
+                          <TextBlock Classes="muted" Text="{DynamicResource L.RestartHint}" />
+                          <TextBox x:Name="PluginSearch" PlaceholderText="{DynamicResource L.SearchPlugins}">
+                              <TextBox.InnerLeftContent><Border Padding="12,0,0,0"><Viewbox Width="17" Height="17" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.search}" /></Viewbox></Border></TextBox.InnerLeftContent>
+                          </TextBox>
+                          <TextBlock x:Name="PluginEmpty" IsVisible="False" Classes="muted" Text="{DynamicResource L.NoMatches}"/>
+                          <ItemsControl x:Name="BuiltinList">
+                              <ItemsControl.ItemTemplate>
+                                  <DataTemplate x:DataType="vm:PluginItemViewModel">
+                                      <Border Classes="card" Margin="0,0,0,8">
+                                          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                              <Border Classes="token"><Viewbox Width="22" Height="22" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{Binding Id, Converter={StaticResource Glyph}}" /></Viewbox></Border>
+                                              <StackPanel Grid.Column="1" Spacing="4">
+                                                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                                  <TextBlock Text="{Binding Description}" Classes="muted" TextWrapping="Wrap" />
+                                                  <TextBlock Text="{Binding Status}" Foreground="{DynamicResource AccentBrush}" FontSize="12" TextWrapping="Wrap" />
+                                              </StackPanel>
+                                              <ToggleSwitch Grid.Column="2" MinWidth="0" IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                                            IsEnabled="{Binding CanChange}" OnContent="" OffContent=""
+                                                            AutomationProperties.Name="{Binding Name}" VerticalAlignment="Center" />
+                                          </Grid>
+                                      </Border>
+                                  </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                          <Expander Header="{DynamicResource L.ExtensionInfo}" HorizontalAlignment="Stretch">
+                              <SelectableTextBlock Text="{Binding ExtensionSummary}" TextWrapping="Wrap"/>
+                          </Expander>
+                      </StackPanel>
+                  </StackPanel>
+              </ScrollViewer>
+          </TabItem>
+          <!-- 5: launch a UI provided by a local or connected host -->
+          <TabItem Header="{DynamicResource L.Apps}">
+              <ScrollViewer>
+                  <StackPanel MaxWidth="1120" Spacing="16">
+                      <Border Classes="card" Padding="24,28" IsVisible="{Binding Apps.IsEmpty}">
+                          <StackPanel Spacing="12" HorizontalAlignment="Center">
+                              <Border Classes="token" Width="52" Height="52" HorizontalAlignment="Center">
+                                  <Viewbox Width="25" Height="25"><Path Classes="glyph" Data="{StaticResource I.apps}" /></Viewbox>
+                              </Border>
+                              <TextBlock Classes="title" Text="{DynamicResource L.NoApps}" TextAlignment="Center"/>
+                              <TextBlock Classes="muted" MaxWidth="420" Text="{DynamicResource L.NoAppsHint}" TextAlignment="Center"/>
+                              <WrapPanel ItemSpacing="8" LineSpacing="6" HorizontalAlignment="Center" Margin="0,6,0,0">
+                                  <Button x:Name="FindApps" Classes="soft" Content="{DynamicResource L.Devices}" />
+                                  <Button x:Name="ManageApps" Content="{DynamicResource L.Plugins}" IsVisible="{OnPlatform Default=True, Android=False, iOS=False}" />
+                              </WrapPanel>
+                          </StackPanel>
+                      </Border>
+                      <ItemsControl ItemsSource="{Binding Apps.Groups}">
+                          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="20"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                          <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="vm:AppGroupViewModel">
+                                  <StackPanel Spacing="10">
+                                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                          <StackPanel Spacing="3" VerticalAlignment="Center">
+                                              <TextBlock Text="{Binding Name}" Classes="section" TextTrimming="CharacterEllipsis" />
+                                              <TextBlock Text="{Binding Subtitle}" Classes="detail" TextTrimming="CharacterEllipsis" />
+                                          </StackPanel>
+                                          <Button Grid.Column="1" Classes="subtle openHost" IsVisible="{Binding IsRemote}" Command="{Binding OpenDeviceCommand}" Content="{DynamicResource L.OpenHost}" />
+                                      </Grid>
+                                      <TextBlock Classes="muted" Text="{Binding Status}" IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                                      <ItemsControl ItemsSource="{Binding Apps}">
+                                          <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Spacing="8"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                          <ItemsControl.ItemTemplate>
+                                              <DataTemplate x:DataType="vm:RemoteActionViewModel">
+                                                  <Border Classes="card" Padding="4">
+                                                      <StackPanel Spacing="2">
+                                                          <Button Classes="openApp subtle" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="12,10">
+                                                              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                                                  <Border Classes="token" Width="40" Height="40" CornerRadius="11">
+                                                                      <Grid>
+                                                                          <Viewbox Width="21" Height="21" IsVisible="{Binding IsChat}"><Path Classes="glyph" Data="{StaticResource I.chat}" /></Viewbox>
+                                                                          <Viewbox Width="21" Height="21" IsVisible="{Binding !IsChat}"><Path Classes="glyph" Data="{StaticResource I.apps}" /></Viewbox>
+                                                                      </Grid>
+                                                                  </Border>
+                                                                  <TextBlock Grid.Column="1" Classes="title" Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                                                                  <Viewbox Grid.Column="2" Width="19" Height="19"><Path Classes="glyph" Stroke="{DynamicResource AccentBrush}" Data="{StaticResource I.arrow}" /></Viewbox>
+                                                              </Grid>
+                                                          </Button>
+                                                          <Button Classes="openPrivate subtle" HorizontalAlignment="Stretch" IsVisible="{Binding CanOpenPrivate}">
+                                                              <TextBlock Text="{DynamicResource L.Personal}" TextWrapping="Wrap" />
+                                                          </Button>
+                                                      </StackPanel>
+                                                  </Border>
+                                              </DataTemplate>
+                                          </ItemsControl.ItemTemplate>
+                                      </ItemsControl>
+                                  </StackPanel>
+                              </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                  </StackPanel>
+              </ScrollViewer>
+          </TabItem>
+          <TabItem Header="{DynamicResource L.Settings}">
+              <ScrollViewer>
+                  <StackPanel MaxWidth="880" Spacing="15">
+                      <Border Classes="card">
+                          <StackPanel Spacing="13">
+                              <TextBlock Text="{DynamicResource L.Appearance}" Classes="section"/>
+                              <UniformGrid Columns="3" Margin="-3,0">
+                              <Button x:Name="ModeSystem" Classes="option" HorizontalAlignment="Stretch" Margin="3,0" Padding="3,12" AutomationProperties.Name="{DynamicResource L.System}">
+                                  <StackPanel Spacing="8">
+                                      <Viewbox Width="22" Height="22" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.desktop}" /></Viewbox>
+                                      <TextBlock Text="{DynamicResource L.System}" FontSize="13" TextAlignment="Center" TextWrapping="Wrap" />
+                                  </StackPanel>
+                              </Button>
+                              <Button x:Name="ModeLight" Classes="option" HorizontalAlignment="Stretch" Margin="3,0" Padding="3,12" AutomationProperties.Name="{DynamicResource L.Light}">
+                                  <StackPanel Spacing="8">
+                                      <Viewbox Width="22" Height="22" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.sun}" /></Viewbox>
+                                      <TextBlock Text="{DynamicResource L.Light}" FontSize="13" TextAlignment="Center" TextWrapping="Wrap" />
+                                  </StackPanel>
+                              </Button>
+                              <Button x:Name="ModeDark" Classes="option" HorizontalAlignment="Stretch" Margin="3,0" Padding="3,12" AutomationProperties.Name="{DynamicResource L.Dark}">
+                                  <StackPanel Spacing="8">
+                                      <Viewbox Width="22" Height="22" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.moon}" /></Viewbox>
+                                      <TextBlock Text="{DynamicResource L.Dark}" FontSize="13" TextAlignment="Center" TextWrapping="Wrap" />
+                                  </StackPanel>
+                              </Button>
+                              </UniformGrid>
+                          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                              <Viewbox Width="20" Height="20" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.globe}" /></Viewbox>
+                              <TextBlock Text="{DynamicResource L.Language}" Classes="title" VerticalAlignment="Center" Grid.Column="1"/>
+                              <ComboBox Grid.Column="2" x:Name="LanguagePicker" MinWidth="135" AutomationProperties.Name="{DynamicResource L.Language}">
+                                  <ComboBoxItem Content="{DynamicResource L.System}"/>
+                                  <ComboBoxItem Content="Русский"/>
+                                  <ComboBoxItem Content="English"/>
+                              </ComboBox>
+                          </Grid>
+                          </StackPanel>
+                      </Border>
+                      <Border x:Name="BackgroundSection" Classes="card" IsVisible="{OnPlatform Default=False, Android=True}">
+                          <StackPanel Spacing="10">
+                              <TextBlock Classes="section" Text="{DynamicResource L.Background}" />
+                              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                  <TextBlock Text="{DynamicResource L.StayConnected}" Classes="title" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                  <ToggleSwitch x:Name="KeepConnected" Grid.Column="1" OnContent="" OffContent="" MinWidth="0" IsEnabled="{Binding HasTrustedPeer}"
+                                                AutomationProperties.Name="{DynamicResource L.StayConnected}" />
+                              </Grid>
+                              <TextBlock Classes="muted" Text="{DynamicResource L.BackgroundHint}" IsVisible="{Binding HasTrustedPeer}"/>
+                              <TextBlock Classes="muted" Text="{DynamicResource L.BackgroundPair}" IsVisible="{Binding !HasTrustedPeer}"/>
+                          </StackPanel>
+                      </Border>
+                      <Border x:Name="DesktopToolsSection" IsVisible="False">
+                          <StackPanel x:Name="DesktopTools" Spacing="10"/>
+                      </Border>
+                      <Border Classes="card" x:Name="PhoneToolsSection" IsVisible="False">
+                          <StackPanel x:Name="PhoneTools"/>
+                      </Border>
+                      <Expander Header="{DynamicResource L.Diagnostics}" HorizontalAlignment="Stretch">
+                          <StackPanel Spacing="8">
+                              <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="6" ColumnSpacing="12">
+                                  <TextBlock Text="{DynamicResource L.DeviceId}" Classes="muted" />
+                                  <SelectableTextBlock Grid.Column="1" Text="{Binding DeviceId}" FontFamily="monospace" TextWrapping="Wrap" />
+                                  <TextBlock Grid.Row="1" Text="{DynamicResource L.Keys}" Classes="muted" />
+                                  <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding KeyStoreName}" TextWrapping="Wrap" />
+                                  <TextBlock Grid.Row="2" Text="{DynamicResource L.Storage}" Classes="muted" />
+                                  <SelectableTextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DataDirectory}" TextWrapping="Wrap" />
+                                  <TextBlock Grid.Row="3" Text="{DynamicResource L.Versions}" Classes="muted" />
+                                  <TextBlock Grid.Row="3" Grid.Column="1" TextWrapping="Wrap">
+                                      <Run Text="Relaydo " /><Run Text="{Binding AppVersion}" />
+                                      <Run Text=" · NetSync " /><Run Text="{Binding NetSyncVersion}" />
+                                  </TextBlock>
+                              </Grid>
+                              <Button Content="{DynamicResource L.SelfTest}" Command="{Binding RunSelfTestCommand}" />
+                              <SelectableTextBlock Text="{Binding SelfTestStatus}" TextWrapping="Wrap" />
+                          </StackPanel>
+                      </Expander>
+                      <Button Classes="subtle" x:Name="StarPhone" IsVisible="False" HorizontalAlignment="Stretch">
+                          <StackPanel Orientation="Horizontal" Spacing="9">
+                              <Viewbox Width="18" Height="18" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.star}" /></Viewbox>
+                              <TextBlock Text="{DynamicResource L.Star}"/>
+                          </StackPanel>
+                      </Button>
+                  </StackPanel>
+              </ScrollViewer>
+          </TabItem>
         </TabControl>
-    </DockPanel>
-    <Border x:Name="ExtensionPanel" IsVisible="False" Padding="14,10" />
-    <DockPanel x:Name="DocumentPanel" IsVisible="False" Background="{DynamicResource SystemControlBackgroundAltHighBrush}">
-        <TextBlock DockPanel.Dock="Top" x:Name="DocumentStatus" Margin="16" TextWrapping="Wrap" />
-        <WrapPanel DockPanel.Dock="Bottom" Margin="16" ItemSpacing="10">
-            <Button x:Name="CloseDocuments" Content="Закрыть" MinHeight="44" />
-            <Button x:Name="SaveDocument" Content="Сохранить как…" Classes="accent" MinHeight="44" />
-        </WrapPanel>
-        <ListBox x:Name="Documents" Margin="12" />
-    </DockPanel>
+      </DockPanel>
+      <Border x:Name="ExtensionPanel" IsVisible="False" Background="{DynamicResource CanvasBrush}" />
+      <DockPanel x:Name="DocumentPanel" IsVisible="False" Background="{DynamicResource CanvasBrush}">
+          <TextBlock DockPanel.Dock="Top" x:Name="DocumentStatus" Margin="16" TextWrapping="Wrap" />
+          <WrapPanel DockPanel.Dock="Bottom" Margin="16" ItemSpacing="10">
+              <Button x:Name="CloseDocuments" Content="{DynamicResource L.Close}" MinHeight="44" />
+              <Button x:Name="SaveDocument" Content="{DynamicResource L.SaveAs}" Classes="primary" MinHeight="44" />
+          </WrapPanel>
+          <ListBox x:Name="Documents" Margin="12" />
+      </DockPanel>
+      <Border x:Name="PairLayer" Background="#94101A2C" IsVisible="False" Padding="12" KeyboardNavigation.TabNavigation="Cycle">
+          <Border MaxWidth="510" CornerRadius="18" Background="{DynamicResource SheetBrush}" Padding="18" VerticalAlignment="Center">
+              <DockPanel>
+                  <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,9">
+                      <TextBlock Classes="section" Text="{DynamicResource L.AddDevice}"/>
+                      <Button Grid.Column="1" x:Name="PairClose" Classes="square subtle" AutomationProperties.Name="{DynamicResource L.Close}"><Viewbox Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center"><Path Classes="glyph"  Data="{StaticResource I.close}" /></Viewbox></Button>
+                  </Grid>
+                  <TextBlock DockPanel.Dock="Bottom" Margin="0,8,0,0" Text="{Binding StatusMessage}" TextWrapping="Wrap" MaxHeight="76"
+                             IsVisible="{Binding StatusMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                  <ScrollViewer>
+                      <TabControl x:Name="PairTabs" Padding="0,14,0,0">
+                          <TabItem Header="{DynamicResource L.MyCode}" Padding="6,8">
+                              <StackPanel Spacing="9">
+                                  <StackPanel IsVisible="{Binding !IsOfferOpen}" Spacing="6">
+                                      <TextBlock Classes="muted"
+                                                 Text="{DynamicResource L.ShowHint}" />
+                                      <Button HorizontalAlignment="Stretch" Classes="primary" Content="{DynamicResource L.ShowCode}" Command="{Binding ShowCodeCommand}" />
+                                  </StackPanel>
+                                  <StackPanel IsVisible="{Binding IsOfferOpen}" Spacing="8">
+                                      <TextBlock Text="{Binding OfferCode}" FontSize="40" FontWeight="Bold" FontFamily="monospace"
+                                                 HorizontalAlignment="Center" />
+                                      <Border Background="White" Padding="8" CornerRadius="6" HorizontalAlignment="Center">
+                                          <Image Source="{Binding OfferQr}" Width="220" Height="220" />
+                                      </Border>
+                                      <TextBlock HorizontalAlignment="Center" TextAlignment="Center" Classes="muted">
+                                          <Run Text="{DynamicResource L.TimeLeft}" /><Run Text="{Binding OfferRemaining}" />
+                                          <Run Text="{DynamicResource L.Verify}" /><Run Text="{Binding ShortId}" FontFamily="monospace" />
+                                      </TextBlock>
+                                      <SelectableTextBlock Text="{Binding OfferLink}" FontSize="11" TextWrapping="Wrap" Opacity="0.6" />
+                                      <Button Content="{DynamicResource L.Cancel}" Command="{Binding CancelOfferCommand}" HorizontalAlignment="Center" />
+                                  </StackPanel>
+                              </StackPanel>
+                          </TabItem>
+                          <TabItem Header="{DynamicResource L.EnterCode}" Padding="6,8">
+                              <StackPanel Spacing="8">
+                                  <TextBlock Text="{DynamicResource L.EnterCode}" FontWeight="SemiBold" />
+                                  <TextBox PlaceholderText="{DynamicResource L.Address}" Text="{Binding PairAddress}" />
+                                  <TextBox x:Name="CodeInput" PlaceholderText="{DynamicResource L.SixDigits}" Text="{Binding PairCode}" MaxLength="7" />
+                                  <Button HorizontalAlignment="Stretch" Classes="primary" Content="{DynamicResource L.Pair}" Command="{Binding PairByCodeCommand}" IsEnabled="{Binding !Busy}" />
+
+                                  <TextBlock Text="{DynamicResource L.Nearby}" FontWeight="SemiBold" Margin="0,8,0,0" IsVisible="{Binding HasNearby}" />
+                                  <ItemsControl ItemsSource="{Binding NearbyDevices}">
+                                      <ItemsControl.ItemTemplate>
+                                          <DataTemplate x:DataType="vm:NearbyItemViewModel">
+                                              <Grid ColumnDefinitions="*,Auto" Margin="0,4">
+                                                  <StackPanel>
+                                                      <TextBlock Text="{Binding Name}" FontWeight="SemiBold" />
+                                                      <TextBlock Classes="muted">
+                                                          <Run Text="{Binding Platform}" /><Run Text=" · " /><Run Text="{Binding EndPointText}" />
+                                                          <Run Text=" · " /><Run Text="{Binding Hint}" />
+                                                      </TextBlock>
+                                                  </StackPanel>
+                                                  <Button Grid.Column="1" Content="{DynamicResource L.Choose}" Command="{Binding ChooseCommand}" VerticalAlignment="Center" />
+                                              </Grid>
+                                          </DataTemplate>
+                                      </ItemsControl.ItemTemplate>
+                                  </ItemsControl>
+                              </StackPanel>
+                          </TabItem>
+                          <TabItem Header="{DynamicResource L.Link}" Padding="6,8">
+                              <StackPanel Spacing="8">
+                                  <TextBlock Text="{DynamicResource L.PasteLink}" FontWeight="SemiBold" />
+                                  <TextBlock Classes="muted" TextWrapping="Wrap" Text="{DynamicResource L.LinkHint}" />
+                                  <TextBox PlaceholderText="relaydo://pair?…" Text="{Binding PairLink}" />
+                                  <Button Classes="primary" HorizontalAlignment="Stretch" Content="{DynamicResource L.PairLink}" Command="{Binding PairByLinkCommand}" IsEnabled="{Binding !Busy}" />
+                              </StackPanel>
+                          </TabItem>
+                      </TabControl>
+                  </ScrollViewer>
+              </DockPanel>
+          </Border>
+      </Border>
     </Grid>
 </UserControl>

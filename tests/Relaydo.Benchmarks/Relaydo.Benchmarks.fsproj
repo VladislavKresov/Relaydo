@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="FlowBench.fs" />
+    <Compile Include="FileBench.fs" />
+    <Compile Include="Program.fs" />
+    <ProjectReference Include="../Relaydo.Core.Tests/Relaydo.Core.Tests.fsproj" />
+  </ItemGroup>
+</Project>

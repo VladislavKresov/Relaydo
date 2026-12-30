@@ -1,5 +1,6 @@
 namespace Relaydo.ViewModels
 
+open Relaydo
 open System
 open System.Collections.ObjectModel
 open System.Text.Json.Nodes
@@ -18,14 +19,14 @@ type ChatItemViewModel(message: ChatMessage, retry: Guid -> unit) =
     member _.Text = message.Text
     member _.IsOutgoing = message.Direction = Outgoing
     member _.IsIncoming = message.Direction = Incoming
-    member _.TimeText = message.At.LocalDateTime.ToString("g")
+    member _.TimeText = message.At.LocalDateTime.ToString("g", Format.culture ())
 
     member _.StateText =
         match message.Direction, message.State with
         | Incoming, _ -> ""
-        | Outgoing, Pending -> "ждёт отправки"
-        | Outgoing, Delivered -> "доставлено"
-        | Outgoing, Refused reason -> $"не принято: {reason}"
+        | Outgoing, Pending -> (Locale.Text("ждёт отправки", "queued"))
+        | Outgoing, Delivered -> (Locale.Text("доставлено", "delivered"))
+        | Outgoing, Refused reason -> (Locale.Text($"не принято: {LocalText.error reason}", $"not accepted: {LocalText.error reason}"))
 
     member _.CanRetry =
         match message.State with
@@ -44,7 +45,7 @@ type RemoteEntryViewModel(entry: DirEntry, openDir: string -> unit, download: st
     member _.IsDirectory = entry.IsDirectory
     member _.Icon = if entry.IsDirectory then "📁" else "📄"
     member _.SizeText = if entry.IsDirectory then "" else Format.bytes entry.Size
-    member _.ModifiedText = entry.Modified.LocalDateTime.ToString("g")
+    member _.ModifiedText = entry.Modified.LocalDateTime.ToString("g", Format.culture ())
     member _.OpenCommand = openCommand
     member _.DownloadCommand = downloadCommand
 
@@ -57,7 +58,7 @@ type ActionGrantViewModel(runtime: AppRuntime, deviceId: string, action: Extensi
             |> Option.exists (fun peer ->
                 not (peer.ExtensionGrants.Contains action.Key) &&
                 peer.ExtensionGrants |> Seq.exists (fun k -> k.StartsWith(action.Id + "@", StringComparison.Ordinal)))
-        let suffix = if changed then " · версия изменилась, разрешите заново" else ""
+        let suffix = if changed then (Locale.Text(" · версия изменилась, разрешите заново", " · version changed, grant access again")) else ""
         $"{action.Id} · {action.Title}{suffix}"
     member _.IsChat = ExtensionLayout.tryRead action |> Option.bind _.Chat |> Option.isSome
     member _.Refresh() =
@@ -70,9 +71,9 @@ type ActionGrantViewModel(runtime: AppRuntime, deviceId: string, action: Extensi
             |> Option.exists (fun peer -> peer.ExtensionGrants.Contains action.HistoryKey)
         and set value =
             try
-                if value && runtime.RemoteDesktop |> Option.exists _.UnderControl then invalidOp "Сначала завершите удалённое управление."
+                if value && runtime.RemoteDesktop |> Option.exists _.UnderControl then invalidOp (Locale.Text("Сначала завершите удалённое управление.", "End remote control first."))
                 runtime.Extensions.SetShared(deviceId, action, value)
-            with ex -> report ex.Message
+            with ex -> report (LocalText.error ex.Message)
             this.Refresh()
     member _.Allowed
         with get () =
@@ -80,9 +81,9 @@ type ActionGrantViewModel(runtime: AppRuntime, deviceId: string, action: Extensi
             |> Option.exists (fun peer -> peer.ExtensionGrants.Contains action.Key)
         and set value =
             try
-                if value && runtime.RemoteDesktop |> Option.exists _.UnderControl then invalidOp "Сначала завершите удалённое управление."
+                if value && runtime.RemoteDesktop |> Option.exists _.UnderControl then invalidOp (Locale.Text("Сначала завершите удалённое управление.", "End remote control first."))
                 runtime.Extensions.SetAllowed(deviceId, action, value)
-            with ex -> report ex.Message
+            with ex -> report (LocalText.error ex.Message)
             this.Refresh()
 
 type ActionFieldViewModel(name: string, value: JsonNode, options: string list) =
@@ -107,7 +108,7 @@ type ActionFieldViewModel(name: string, value: JsonNode, options: string list) =
         elif kind = JsonValueKind.Number then
             match JsonNode.Parse text with
             | NonNull number when number.GetValueKind() = JsonValueKind.Number -> number
-            | _ -> invalidOp $"Введите число для {name}"
+            | _ -> invalidOp (Locale.Text($"Введите число для {name}", $"Enter a number for {name}"))
         else nonNull (JsonValue.Create text) :> JsonNode
 
 type RemoteActionViewModel(service: AutomationService, deviceId: string, action: ExtensionAction, actions: ExtensionAction list) as this =
@@ -118,13 +119,13 @@ type RemoteActionViewModel(service: AutomationService, deviceId: string, action:
     let mutable output = ""
     let mutable running = false
     let sources = actions |> List.filter (fun a -> action.Mode = "call" && a.Mode = "events")
-    let triggers = [ "Вручную"; "При подключении" ] @ (sources |> List.map (fun a -> "Событие · " + a.Id))
+    let triggers () = [ (Locale.Text("Вручную", "Manually")); (Locale.Text("При подключении", "On connection")) ] @ (sources |> List.map (fun a -> (Locale.Text("Событие · ", "Event · ")) + a.Id))
     let mutable index =
         match rule with
         | Some("connected", _) -> 1
         | Some(key, _) -> sources |> List.tryFindIndex (fun a -> a.Key = key) |> Option.map ((+) 2) |> Option.defaultValue 0
         | _ -> 0
-    let mutable status = if rule.IsSome then "Правило сохранено" else ""
+    let status = DisplayText((fun () -> this.Notify(nameof this.Status)), (fun () -> if rule.IsSome then (Locale.Text("Правило сохранено", "Rule saved")) else ""))
     let fields =
         match JsonNode.Parse input, JsonNode.Parse action.Choices with
         | (:? JsonObject as values), (:? JsonObject as choices)
@@ -148,18 +149,19 @@ type RemoteActionViewModel(service: AutomationService, deviceId: string, action:
         try
             service.Start(deviceId, action, parameters ()) |> ignore
             this.Refresh()
-        with ex -> this.Output <- ex.Message)
+        with ex -> this.Output <- LocalText.error ex.Message)
     let cancel = RelayCommand(fun () -> service.Find(deviceId, action.Key) |> Option.iter (fun run -> run.Cancel()))
     let save = RelayCommand(fun () ->
         try
             let source = if index >= 2 then Some sources[index - 2] else None
             let key = if index = 1 then "connected" else source |> Option.map (fun a -> a.Key) |> Option.defaultValue ""
             service.Configure(deviceId, action, key, source, if index <= 0 then "" else parameters ())
-            this.Status <- if key = "" then "Правило удалено" else "Правило сохранено"
-        with ex -> this.Status <- ex.Message)
+            status.Show(fun () -> if key = "" then (Locale.Text("Правило удалено", "Rule removed")) else (Locale.Text("Правило сохранено", "Rule saved")))
+        with ex -> status.Error ex.Message)
 
     member _.Label = $"{action.Id} · {action.Title}"
     member _.Descriptor = action
+    member _.IsChat = (layout |> Option.bind _.Chat).IsSome
     member _.IsHost = service.IsHost deviceId
     member _.Shared = (service.IsHost deviceId || action.Shared) && (layout |> Option.bind _.Chat).IsSome
     member _.CanOpenPrivate = action.Shared && not (service.IsHost deviceId) && (layout |> Option.bind _.Chat).IsSome
@@ -190,7 +192,9 @@ type RemoteActionViewModel(service: AutomationService, deviceId: string, action:
                 values.ToJsonString()
             else ""
         service.Shared.RequestAsync(deviceId, action, op, id, count, input, before)
-    member _.Layout = layout
+    // The device and its actions can outlive a language change. Resolve labels
+    // when the page opens, keeping the original layout for all action requests.
+    member _.Layout = layout |> Option.bind (fun _ -> ExtensionLayout.tryReadLocalized Locale.Language action)
     member _.HasLayout = layout.IsSome
     member _.ShowAutomation = layout |> Option.forall (fun screen -> screen.Chat.IsNone)
     member _.Title = action.Title
@@ -202,7 +206,7 @@ type RemoteActionViewModel(service: AutomationService, deviceId: string, action:
         | Some(name, _) ->
             let prompt = fields.Value |> List.find (fun f -> f.Name = name)
             let question = prompt.Text
-            if String.IsNullOrWhiteSpace question then invalidOp "Введите сообщение"
+            if String.IsNullOrWhiteSpace question then invalidOp (Locale.Text("Введите сообщение", "Enter a message"))
             let history =
                 [ for q, run in this.Turns |> List.rev |> List.truncate 20 |> List.rev do
                     if not run.IsRunning && not run.Failed then yield q, run.Output ]
@@ -212,13 +216,13 @@ type RemoteActionViewModel(service: AutomationService, deviceId: string, action:
             prompt.Text <- ""
             run
     member _.CurrentRun = service.Find(deviceId, action.Key)
-    member _.StartLabel = if action.Mode = "events" then "Подписаться" else "Выполнить"
+    member _.StartLabel = if action.Mode = "events" then (Locale.Text("Подписаться", "Subscribe")) else (Locale.Text("Выполнить", "Run"))
     member _.Fields = fields |> Option.defaultValue []
     member _.Raw = fields.IsNone
-    member _.Triggers = triggers
+    member _.Triggers = triggers ()
     member _.Index
         with get () = index
-        and set value = this.SetProperty(&index, value) |> ignore
+        and set value = if value >= 0 && value <= sources.Length + 1 then this.SetProperty(&index, value) |> ignore
     member _.Input
         with get () = input
         and set value = this.SetProperty(&input, value) |> ignore
@@ -226,13 +230,18 @@ type RemoteActionViewModel(service: AutomationService, deviceId: string, action:
         with get () = output
         and set value = this.SetProperty(&output, value) |> ignore
     member _.Status
-        with get () = status
-        and set value = this.SetProperty(&status, value) |> ignore
+        with get () = status.Value
+        and set v = status.Value <- v
     member _.Running = running
     member _.CanStop = running && (action.Mode <> "call" || index >= 2)
     member _.InvokeCommand = invoke
     member _.CancelCommand = cancel
     member _.SaveCommand = save
+    member internal _.RefreshLanguage() =
+        this.Notify(nameof this.StartLabel)
+        this.Notify(nameof this.Status)
+        this.Notify(nameof this.Triggers)
+        this.Notify(nameof this.Index)
     member _.Refresh() =
         service.Find(deviceId, action.Key) |> Option.iter (fun run ->
             this.Output <- run.Output
@@ -242,8 +251,9 @@ type RemoteActionViewModel(service: AutomationService, deviceId: string, action:
                 this.Notify(nameof this.CanStop))
 
 type FunctionAccessViewModel(label: string, request: unit -> Task) =
+    inherit ViewModelBase()
     let command = AsyncRelayCommand(Func<Task>(request))
-    member _.Label = label
+    member _.Label = LocalText.permission label
     member _.RequestCommand = command
 
 /// The page of one paired device: permissions, chat, sending files, its shared folders.
@@ -254,7 +264,7 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     let chat = runtime.Chat
     let clipboard = runtime.Clipboard
     let transfers = runtime.Transfers
-    let files () = transfers |> Option.defaultWith (fun () -> invalidOp "Плагин передачи файлов выключен")
+    let files () = transfers |> Option.defaultWith (fun () -> invalidOp (Locale.Text("Плагин передачи файлов выключен", "The file transfer plugin is disabled.")))
     let messages = ObservableCollection<ChatItemViewModel>()
     let roots = ObservableCollection<SharedRoot>()
     let entries = ObservableCollection<RemoteEntryViewModel>()
@@ -262,12 +272,12 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     let mutable draft = ""
     let mutable selectedRoot: SharedRoot option = None
     let mutable remotePath = ""
-    let mutable remoteMessage = ""
+    let remoteMessage = DisplayText((fun () -> this.Notify(nameof this.RemoteMessage)), (fun () -> ""))
     let mutable remoteBusy = false
     let mutable navigationRevision = 0
     let mutable dropHint = false
     let mutable snapshot: ClipboardPart list = []
-    let mutable clipboardSummary = ""
+    let mutable clipboardSummary: unit -> string = fun () -> ""
     let mutable clipboardPreview = ""
     let mutable clipboardImage: Avalonia.Media.Imaging.Bitmap | null = null
     let clipboardPaths = ObservableCollection<string>()
@@ -276,7 +286,7 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     let remoteActions = ObservableCollection<RemoteActionViewModel>()
     let pendingActions = ObservableCollection<FunctionAccessViewModel>()
     let mutable missing = Set.empty<string>
-    let mutable actionStatus = ""
+    let actionStatus = DisplayText((fun () -> this.Notify(nameof this.ActionStatus)), (fun () -> ""))
     let mutable quality = 0
     let mutable listen = false
     let mutable loadedSession = None
@@ -288,7 +298,7 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
                 missing <- Set.empty
                 let previous = Seq.toList remoteActions
                 remoteActions.Clear()
-                this.ActionStatus <- "Загрузка…"
+                actionStatus.Show(fun () -> (Locale.Text("Загрузка…", "Loading…")))
                 try
                     if runtime.Access.Supported deviceId then
                         let! available = runtime.Access.ListAsync deviceId
@@ -309,8 +319,10 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
                         match previous |> List.tryFind (fun vm -> vm.HasLayout && vm.Descriptor = action) with
                         | Some vm -> remoteActions.Add vm
                         | None -> remoteActions.Add(RemoteActionViewModel(runtime.Automations, deviceId, action, actions))
-                    this.ActionStatus <- if actions.IsEmpty && pendingActions.Count = 0 && not this.CanViewScreen then "Нет разрешённых действий" else ""
-                with ex -> this.ActionStatus <- ex.Message
+                    if actions.IsEmpty && pendingActions.Count = 0 then
+                        actionStatus.Show(fun () -> (Locale.Text("На этом устройстве пока нет доступных приложений или команд.", "No apps or actions are available on this device yet.")))
+                    else this.ActionStatus <- ""
+                with ex -> actionStatus.Error ex.Message
             } :> Task)
 
     let peer () = node.Peers.TryFind deviceId
@@ -318,8 +330,8 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
 
     let setPermission (flag: Permission) (on: bool) =
         if on && runtime.RemoteDesktop |> Option.exists _.UnderControl then
-            report "Завершите удалённое управление, чтобы выдать новые права."
-            this.Refresh()
+            report (Locale.Text("Завершите удалённое управление, чтобы выдать новые права.", "End remote control before granting new permissions."))
+            this.Refresh(false)
         else
             node.Peers.Update(deviceId, fun p ->
                 let flags = if on then p.Permissions ||| flag else p.Permissions &&& ~~~flag
@@ -330,13 +342,13 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
             try
                 do! action ()
             with ex ->
-                report $"Ошибка: {ex.Message}"
+                report (Locale.Text($"Ошибка: {LocalText.error ex.Message}", $"Error: {LocalText.error ex.Message}"))
         }
 
     let ensure key =
         task {
             if runtime.Access.Supported deviceId then
-                if missing.Contains key then report "Запрошено разрешение. Ожидаем ответа устройства…"
+                if missing.Contains key then report (Locale.Text("Запрошено разрешение. Ожидаем ответа устройства…", "Permission requested. Waiting for the device…"))
                 do! runtime.Access.EnsureAsync(deviceId,key)
                 missing <- missing.Remove key
                 this.Notify(nameof this.AskBrowse)
@@ -384,14 +396,14 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
                                     )
                                 )
                             this.RemotePath <- path
-                            this.RemoteMessage <-
-                                if listing.Truncated then $"Показаны первые {listing.Entries.Length} элементов"
-                                elif listing.Entries.IsEmpty then "Папка пуста"
-                                else ""
+                            let count = listing.Entries.Length
+                            if listing.Truncated then remoteMessage.Show(fun () -> (Locale.Text($"Показаны первые {count} элементов", $"Showing the first {count} items")))
+                            elif listing.Entries.IsEmpty then remoteMessage.Show(fun () -> (Locale.Text("Папка пуста", "This folder is empty")))
+                            else this.RemoteMessage <- ""
                     with ex ->
                         if revision = navigationRevision then
                             entries.Clear()
-                            this.RemoteMessage <- ex.Message
+                            remoteMessage.Error ex.Message
                 finally
                     if revision = navigationRevision then this.RemoteBusy <- false
         }
@@ -416,15 +428,16 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
                         roots.Add r
                     this.Notify(nameof this.AskBrowse)
                     entries.Clear()
-                    this.RemoteMessage <- if list.IsEmpty then "Устройство ничего не раздаёт" else ""
+                    if list.IsEmpty then remoteMessage.Show(fun () -> (Locale.Text("Устройство ничего не раздаёт", "This device is not sharing any folders.")))
+                    else this.RemoteMessage <- ""
                     this.SelectedRoot <-
                         list |> List.tryFind (fun root -> Some root.Id = previous)
                         |> Option.orElseWith (fun () -> List.tryHead list)
                         |> Option.map box |> Option.toObj
                 with
                 | :? RpcException as ex when ex.Status = RpcStatus.Forbidden ->
-                    this.RemoteMessage <- "Устройство не разрешило этому устройству просматривать свои папки"
-                | ex -> this.RemoteMessage <- ex.Message
+                    remoteMessage.Show(fun () -> (Locale.Text("Устройство не разрешило этому устройству просматривать свои папки", "The remote device did not grant access to its folders.")))
+                | ex -> remoteMessage.Error ex.Message
             finally
                 this.RemoteBusy <- false
         }
@@ -449,8 +462,8 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
                     do! ensure "files"
                     let! _ = (files ()).SendAsync(deviceId, paths)
                     report (
-                        if node.Status deviceId = Online then "Отправка началась — см. «Передачи»"
-                        else "Устройство не в сети: файлы уйдут, когда оно подключится"
+                        if node.Status deviceId = Online then (Locale.Text("Отправка началась — см. «Передачи»", "Sending files. See Transfers for progress."))
+                        else (Locale.Text("Устройство не в сети: файлы уйдут, когда оно подключится", "The device is offline. Files will be sent when it reconnects."))
                     )
             })
 
@@ -460,11 +473,11 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
             | null -> ()
             | services ->
                 if folder then
-                    match! services.PickFolderAsync("Папка для отправки", false) with
+                    match! services.PickFolderAsync((Locale.Text("Папка для отправки", "Choose a folder to send")), false) with
                     | Some path -> do! sendPaths [ path ]
                     | None -> ()
                 else
-                    let! paths = services.PickFilesAsync "Файлы для отправки"
+                    let! paths = services.PickFilesAsync (Locale.Text("Файлы для отправки", "Choose files to send"))
                     do! sendPaths paths
         }
 
@@ -474,16 +487,24 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
                 match ui (), selectedRoot with
                 | NonNull services, Some root ->
                     let target = remotePath
-                    let! paths = services.PickFilesAsync $"Загрузить в «{root.Name}»"
+                    let! paths = services.PickFilesAsync (Locale.Text($"Загрузить в «{root.Name}»", $"Upload to “{root.Name}”"))
                     if not paths.IsEmpty then
                         do! ensure "write"
                         let! fresh = (files ()).GetRootsAsync deviceId
                         if not (fresh |> List.exists (fun r -> r.Id = root.Id && r.Writable)) then
-                            invalidOp "Владелец не разрешил запись в эту папку."
+                            invalidOp (Locale.Text("Владелец не разрешил запись в эту папку.", "The owner did not grant write access to this folder."))
                         let! _ = (files ()).UploadAsync(deviceId, root.Id, target, paths)
-                        report "Загрузка началась — см. «Передачи»"
+                        report (Locale.Text("Загрузка началась — см. «Передачи»", "Upload started. See Transfers for progress."))
                 | _ -> ()
             })
+
+    let refreshClipboardPaths () =
+        clipboardPaths.Clear()
+        for part in snapshot do
+            match part.Kind with
+            | ClipboardKind.File -> clipboardPaths.Add($"{part.Path} · {Format.bytes (int64 part.Bytes.Length)}")
+            | ClipboardKind.Folder -> clipboardPaths.Add(part.Path + "/")
+            | _ -> ()
 
     let setClipboard parts summary preview =
         let nextImage =
@@ -494,12 +515,7 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
         snapshot <- parts
         clipboardSummary <- summary
         clipboardPreview <- preview
-        clipboardPaths.Clear()
-        for part in parts do
-            match part.Kind with
-            | ClipboardKind.File -> clipboardPaths.Add($"{part.Path} · {Format.bytes (int64 part.Bytes.Length)}")
-            | ClipboardKind.Folder -> clipboardPaths.Add(part.Path + "/")
-            | _ -> ()
+        refreshClipboardPaths ()
         this.Notify(nameof this.HasClipboardSnapshot)
         this.Notify(nameof this.ClipboardSummary)
         this.Notify(nameof this.ClipboardPreview)
@@ -514,29 +530,30 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
                     match clipboard with
                     | None -> ()
                     | Some service ->
-                        setClipboard [] "Чтение…" ""
+                        setClipboard [] (fun () -> (Locale.Text("Чтение…", "Reading…"))) ""
                         try
-                            if missing.Contains "clipboard" then setClipboard [] "Запрошен доступ к буферу обмена…" ""
+                            if missing.Contains "clipboard" then setClipboard [] (fun () -> (Locale.Text("Запрошен доступ к буферу обмена…", "Requesting clipboard access…"))) ""
                             do! ensure "clipboard"
                             let! parts = service.ReadRemoteAsync deviceId
-                            let formats =
+                            let formats () =
                                 parts |> List.map (fun part ->
                                     match part.Kind with
-                                    | ClipboardKind.Text -> "текст"
+                                    | ClipboardKind.Text -> (Locale.Text("текст", "text"))
                                     | ClipboardKind.Html -> "HTML"
                                     | ClipboardKind.RichText -> "RTF"
-                                    | ClipboardKind.Png -> "изображение"
-                                    | _ -> "файлы и папки") |> List.distinct |> String.concat ", "
+                                    | ClipboardKind.Png -> (Locale.Text("изображение", "image"))
+                                    | _ -> (Locale.Text("файлы и папки", "files and folders"))) |> List.distinct |> String.concat ", "
                             let preview =
                                 parts |> List.tryFind (fun part -> part.Kind = ClipboardKind.Text)
                                 |> Option.map (fun part ->
                                     let text = ClipboardSnapshot.Utf8.GetString part.Bytes
                                     if text.Length > 4000 then text.Substring(0, 4000) + "…" else text)
                                 |> Option.defaultValue ""
-                            let size = parts |> List.sumBy (fun part -> int64 part.Bytes.Length) |> Format.bytes
-                            setClipboard parts (if parts.IsEmpty then "Буфер обмена пуст" else $"{formats} · {size}") preview
+                            let size = parts |> List.sumBy (fun part -> int64 part.Bytes.Length)
+                            setClipboard parts (fun () -> if parts.IsEmpty then (Locale.Text("Буфер обмена пуст", "The clipboard is empty")) else $"{formats ()} · {Format.bytes size}") preview
                         with ex ->
-                            setClipboard [] ex.Message ""
+                            let message = ex.Message
+                            setClipboard [] (fun () -> LocalText.error message) ""
                 }))
 
     let copyClipboardCommand =
@@ -546,7 +563,7 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
                     match clipboard with
                     | Some service when not snapshot.IsEmpty ->
                         do! service.CopyLocalAsync snapshot
-                        report "Содержимое скопировано в ваш буфер обмена"
+                        report (Locale.Text("Содержимое скопировано в ваш буфер обмена", "Copied to your clipboard"))
                     | _ -> ()
                 }))
 
@@ -579,32 +596,35 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     member _.DeviceId = deviceId
     member _.Name = peer () |> Option.map (fun p -> p.Name) |> Option.defaultValue deviceId
     member _.ShortId = Format.shortId deviceId
+    member _.DeviceOs = peer () |> Option.map _.Platform |> Option.defaultValue ""
     member _.Platform =
         peer () |> Option.map (fun p -> if p.TechnicalName = p.Name then p.Platform else $"{p.Platform} · {p.TechnicalName}")
         |> Option.defaultValue ""
 
     member _.StatusText =
         match node.Status deviceId with
-        | Online when node.TryGetSession deviceId |> Option.exists (fun s -> s.IsRelayed) -> "в сети через другое устройство"
-        | Online -> "в сети"
-        | Connecting -> "подключение…"
-        | Offline -> "не в сети"
-        | Revoked -> "удалило сопряжение"
+        | Online when node.TryGetSession deviceId |> Option.exists (fun s -> s.IsRelayed) -> (Locale.Text("в сети через другое устройство", "online via relay"))
+        | Online -> (Locale.Text("в сети", "online"))
+        | Connecting -> (Locale.Text("подключение…", "connecting…"))
+        | Offline -> (Locale.Text("не в сети", "offline"))
+        | Revoked -> (Locale.Text("удалило сопряжение", "unpaired"))
 
     member _.HasChat = chat.IsSome
+    member _.HasActionGrants = not grants.IsEmpty
+    member _.HasExchange = chat.IsSome || clipboard.IsSome || transfers.IsSome || runtime.SharedFolders.IsSome
     member _.ActionGrants = grants
     member _.RemoteActions = remoteActions
     member _.RefreshActionsCommand = refreshActions
     member _.ActionStatus
-        with get () = actionStatus
-        and set value = this.SetProperty(&actionStatus, value) |> ignore
+        with get () = actionStatus.Value
+        and set v = actionStatus.Value <- v
     member _.HasClipboard = clipboard.IsSome
     member _.RemoteDesktop = runtime.RemoteDesktop
     member _.CanViewScreen = runtime.RemoteDesktop |> Option.exists (fun service -> service.CanView deviceId)
     member _.CanShareScreen = runtime.RemoteDesktop |> Option.exists _.CanShare
     member _.CanHostControl = runtime.RemoteDesktop |> Option.exists _.CanHostControl
     member _.IsPhoneHost = peer () |> Option.exists (fun p -> p.Platform = "Android")
-    member this.ControlLabel = if this.IsPhoneHost then "Запросить управление Android" else "Запросить управление ПК"
+    member this.ControlLabel = if this.IsPhoneHost then (Locale.Text("Запросить управление Android", "Request Android control")) else (Locale.Text("Запросить управление ПК", "Request PC control"))
     member _.HasControlSettings = runtime.RemoteDesktop |> Option.exists (fun s -> not (isNull s.OpenControlSettings))
     member _.SupportsFullHD = runtime.RemoteDesktop |> Option.exists (fun s -> s.CanFullHD deviceId)
     member _.PendingActions = pendingActions
@@ -616,12 +636,12 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     member _.AskBrowseCommand = askBrowse
     member private _.RequestFeature(key: string) : Task =
         task {
-            this.ActionStatus <- "Ожидаем решения владельца…"
+            actionStatus.Show(fun () -> (Locale.Text("Ожидаем решения владельца…", "Waiting for the owner to approve…")))
             try
                 do! ensure key
                 if not refreshActions.IsRunning then do! refreshActions.ExecuteAsync null
-                this.ActionStatus <- "Доступ получен"
-            with ex -> this.ActionStatus <- ex.Message
+                actionStatus.Show(fun () -> (Locale.Text("Доступ получен", "Access granted")))
+            with ex -> actionStatus.Error ex.Message
         }
     member _.CanListen = runtime.RemoteDesktop |> Option.exists (fun s -> s.CanListen deviceId)
     member _.CanHostAudio = runtime.RemoteDesktop |> Option.exists _.CanHostAudio
@@ -667,7 +687,7 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
 
     member _.ReadClipboardCommand = readClipboardCommand
     member _.CopyClipboardCommand = copyClipboardCommand
-    member _.ClipboardSummary = clipboardSummary
+    member _.ClipboardSummary = clipboardSummary ()
     member _.ClipboardPreview = clipboardPreview
     member _.ClipboardImage = clipboardImage
     member _.HasClipboardImage = not (isNull clipboardImage)
@@ -748,8 +768,8 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
         | None -> ""
 
     member _.RemoteMessage
-        with get () = remoteMessage
-        and set v = this.SetProperty(&remoteMessage, v) |> ignore
+        with get () = remoteMessage.Value
+        and set v = remoteMessage.Value <- v
 
     member _.RemoteBusy
         with get () = remoteBusy
@@ -771,19 +791,43 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
             attempt (fun () ->
                 task {
                     let! _ = (files ()).DownloadAsync(deviceId, root.Id, [ path ])
-                    report $"Скачивание в {runtime.ReceiveDirectory} — см. «Передачи»"
+                    report (Locale.Text($"Скачивание в {runtime.ReceiveDirectory} — см. «Передачи»", $"Downloading to {runtime.ReceiveDirectory}. See Transfers for progress."))
                 })
             |> ignore
         | None -> ()
 
-    /// Called every second and on events while the page is shown.
-    member _.Refresh() =
-        refreshChat ()
-        chat |> Option.iter (fun c -> c.MarkRead deviceId)
+    member internal _.RefreshLanguage() =
+        for item in messages do
+            item.Notify(nameof item.TimeText)
+            item.Notify(nameof item.StateText)
+        for file in entries do
+            file.Notify(nameof file.SizeText)
+            file.Notify(nameof file.ModifiedText)
+        for action in remoteActions do action.RefreshLanguage()
+        for grant in grants do grant.Notify(nameof grant.Label)
+        for pending in pendingActions do pending.Notify(nameof pending.Label)
+        refreshClipboardPaths ()
+        this.Notify(nameof this.ClipboardSummary)
+        this.Notify(nameof this.ActionStatus)
+        this.Notify(nameof this.RemoteMessage)
+        this.Notify(nameof this.ControlLabel)
+        this.Notify(nameof this.StatusText)
+
+    member _.HasFileSection = this.HasFiles || this.HasSharedFolders
+    member _.HasUnread = chat |> Option.exists (fun c -> c.Unread deviceId > 0)
+
+    /// A compact layout only displays one tool. Preserve unread messages until
+    /// the chat is actually shown, including while another app covers this page.
+    member _.Refresh(chatVisible: bool) =
+        if chatVisible then
+            refreshChat ()
+            chat |> Option.iter (fun c -> c.MarkRead deviceId)
+        this.Notify(nameof this.HasUnread)
         this.Notify(nameof this.StatusText)
         this.Notify(nameof this.IsOnline)
         this.Notify(nameof this.Name)
         this.Notify(nameof this.Platform)
+        this.Notify(nameof this.DeviceOs)
         match node.TryGetSession deviceId with
         | Some session when this.IsOnline && not refreshActions.IsRunning &&
                             not (loadedSession |> Option.exists (fun previous -> obj.ReferenceEquals(session, previous))) ->

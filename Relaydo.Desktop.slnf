@@ -12,7 +12,8 @@
       "src\\Relaydo.Platform.Desktop\\Relaydo.Platform.Desktop.csproj",
       "src\\Relaydo.UI\\Relaydo.UI.fsproj",
       "src\\Relaydo.Desktop\\Relaydo.Desktop.fsproj",
-      "tests\\Relaydo.Core.Tests\\Relaydo.Core.Tests.fsproj"
+      "tests\\Relaydo.Core.Tests\\Relaydo.Core.Tests.fsproj",
+      "tests\\Relaydo.Video.Tests\\Relaydo.Video.Tests.csproj"
     ]
   }
 }

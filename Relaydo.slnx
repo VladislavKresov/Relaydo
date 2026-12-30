@@ -29,5 +29,6 @@
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Relaydo.Core.Tests/Relaydo.Core.Tests.fsproj" />
+    <Project Path="tests/Relaydo.Video.Tests/Relaydo.Video.Tests.csproj" />
   </Folder>
 </Solution>

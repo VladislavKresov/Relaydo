@@ -7,34 +7,59 @@ open Avalonia.Controls.ApplicationLifetimes
 open Avalonia.Layout
 open Avalonia.Media
 open Avalonia.Threading
+open Relaydo
 open Relaydo.Core
 open Relaydo.Platform.Desktop.Windows
 open Relaydo.ViewModels
 
 module RemoteDesktopHost =
+    open DesktopStyle
     let private slots = Collections.Generic.HashSet<int>()
 
     let private windowFor title =
-        Window(Title = "Relaydo · " + title, Width = 430., SizeToContent = SizeToContent.Height,
-               WindowStartupLocation = WindowStartupLocation.CenterScreen, CanResize = false,
-               CanMinimize = false, CanMaximize = false, Topmost = true)
+        let window =
+            Window(Title = "Relaydo · " + title, Width = 456., SizeToContent = SizeToContent.Height,
+                   WindowStartupLocation = WindowStartupLocation.CenterScreen, CanResize = false,
+                   CanMinimize = false, CanMaximize = false, Topmost = true)
+        match (Application.Current |> nonNull).ApplicationLifetime with
+        | :? IClassicDesktopStyleApplicationLifetime as lifetime ->
+            lifetime.MainWindow |> Option.ofObj |> Option.iter (fun main -> window.Icon <- main.Icon)
+        | _ -> ()
+        window
 
-    let private consent (window: Window) title name deviceId detail allowAlways confirm reject accept =
-        let body = StackPanel(Margin = Thickness 22., Spacing = 12.)
-        let always = CheckBox(Content = "Разрешать всегда без запроса Relaydo", IsVisible = allowAlways)
-        let no = Button(Content = "Отклонить", IsCancel = true, MinHeight = 40.)
-        let yes = Button(Content = confirm, MinHeight = 40.)
-        yes.Classes.Add "accent"
+    let private consent (window: Window) title name deviceId detail allowAlways (yes: Button) reject accept =
+        let body = StackPanel(Spacing = 16.)
+        let heading = TextBlock(FontWeight = FontWeight.SemiBold, FontSize = 21., TextWrapping = TextWrapping.Wrap)
+        let device = StackPanel(Spacing = 4.)
+        let identity = TextBlock(Text = name, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 16., FontWeight = FontWeight.SemiBold)
+        let code = TextBlock()
+        code.Classes.Add "muted"
+        device.Children.Add identity
+        device.Children.Add code
+        let description = TextBlock(TextWrapping = TextWrapping.Wrap, LineHeight = 21.)
+        let always = CheckBox(IsVisible = allowAlways)
+        always.Content <- label "Всегда разрешать без запроса Relaydo" "Always allow without asking in Relaydo"
+        translate heading (fun () ->
+            heading.Text <- title ()
+            window.Title <- "Relaydo · " + heading.Text
+            code.Text <- Locale.Text("Код устройства  ","Device code  ") + Format.shortId deviceId
+            description.Text <- detail ())
+        let no = button "Отклонить" "Decline"
+        no.IsCancel <- true
+        no.MinHeight <- 40.
+        yes.MinHeight <- 40.
+        yes.Classes.Add "primary"
         let buttons = StackPanel(Orientation = Orientation.Horizontal, Spacing = 10., HorizontalAlignment = HorizontalAlignment.Right)
         buttons.Children.Add no
         buttons.Children.Add yes
-        body.Children.Add(TextBlock(Text = title, FontWeight = FontWeight.SemiBold, FontSize = 21.))
-        body.Children.Add(TextBlock(Text = name, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 17.))
-        body.Children.Add(TextBlock(Text = "Код устройства  " + Format.shortId deviceId, Opacity = 0.8))
-        body.Children.Add(TextBlock(Text = detail, TextWrapping = TextWrapping.Wrap))
+        body.Children.Add heading
+        body.Children.Add(card device)
+        body.Children.Add description
         body.Children.Add always
-        body.Children.Add buttons
-        window.Content <- body
+        let prompt = StackPanel(Margin = Thickness 22., Spacing = 16.)
+        prompt.Children.Add(ScrollViewer(Content = body, MaxHeight = 400.))
+        prompt.Children.Add buttons
+        window.Content <- prompt
         no.Click.Add(fun _ -> reject ())
         yes.Click.Add(fun _ -> try accept (always.IsChecked.GetValueOrDefault()) with _ -> reject ())
         window.Show()
@@ -44,10 +69,14 @@ module RemoteDesktopHost =
         Dispatcher.UIThread.Post(fun () ->
             if not invite.Ended.IsCompleted then
                 try
-                    let window = windowFor "Запрос доступа"
+                    let title () = Locale.Text("Запрос доступа","Access request")
+                    let window = windowFor (title ())
                     window.Closed.Add(fun _ -> invite.Reject())
-                    let detail = invite.Label + "\n\nПраво сохранится до отзыва в карточке устройства."
-                    consent window "Запрос доступа" invite.Name invite.DeviceId detail invite.Desktop "Выдать право" invite.Reject invite.Approve
+                    let detail () =
+                        LocalText.permission invite.Label + "\n\n" +
+                        Locale.Text("Разрешение сохранится до отзыва в карточке устройства.",
+                                    "Access stays enabled until you revoke it in the device settings.")
+                    consent window title invite.Name invite.DeviceId detail invite.Desktop (button "Разрешить" "Allow") invite.Reject invite.Approve
                     task {
                         do! invite.Ended
                         Dispatcher.UIThread.Post(fun () -> if window.IsVisible then window.Close())
@@ -55,7 +84,7 @@ module RemoteDesktopHost =
                 with _ -> invite.Reject())
 
     let private show (service: RemoteDesktopService) (share: ScreenShare) =
-        let window = windowFor "Показ экрана"
+        let window = windowFor (Locale.Text("Показ экрана","Screen sharing"))
         let mutable pause = None
         let resume () =
             pause |> Option.iter (fun (p: IDisposable) -> p.Dispose())
@@ -77,18 +106,27 @@ module RemoteDesktopHost =
                 slot <- Seq.initInfinite id |> Seq.find slots.Add
                 let strip = Grid(ColumnDefinitions = ColumnDefinitions("*,Auto"), ColumnSpacing = 12., Margin = Thickness(14.,10.))
                 let labels = StackPanel(Spacing = 3., VerticalAlignment = VerticalAlignment.Center)
-                let mode = if share.Control then "Удалённое управление" else "Идёт показ экрана"
-                let audio = if share.Audio then " + звук" else ""
-                labels.Children.Add(TextBlock(Text = "●  " + mode + audio, FontSize = 14., FontWeight = FontWeight.Bold, Foreground = Brushes.White))
+                let mode = TextBlock(FontSize = 14., FontWeight = FontWeight.Bold, Foreground = Brushes.White)
+                labels.Children.Add mode
                 labels.Children.Add(TextBlock(Text = Format.shortId share.DeviceId + "  ·  " + share.Name, FontSize = 12.,
                                               Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis))
-                let stop = Button(Content = "Остановить", MinHeight = 38., Background = Brushes.White, Foreground = Brushes.Black)
+                let stop = button "Остановить" "Stop"
+                stop.MinHeight <- 38.
+                stop.Background <- Brushes.White
+                stop.Foreground <- Brushes.Black
+                translate mode (fun () ->
+                    let state =
+                        if share.Control then Locale.Text("Удалённое управление","Remote control active")
+                        else Locale.Text("Идёт показ экрана","Sharing your screen")
+                    let audio = if share.Audio then Locale.Text(" + звук"," + audio") else ""
+                    mode.Text <- "●  " + state + audio
+                    window.Title <- "Relaydo · " + state)
                 stop.Click.Add(fun _ -> close ())
                 strip.Children.Add labels
                 Grid.SetColumn(stop, 1)
                 strip.Children.Add stop
-                window.Content <- Border(Background = SolidColorBrush(Color.Parse "#A02237"), Child = strip)
-                window.Width <- 385.
+                window.Content <- Border(Background = SolidColorBrush(Color.Parse "#A62138"), Child = strip)
+                window.Width <- 414.
                 if not window.IsVisible then
                     window.ShowActivated <- false
                     window.Show()
@@ -96,9 +134,9 @@ module RemoteDesktopHost =
                 | null -> ()
                 | screen ->
                     let area = screen.WorkingArea
-                    let rows = max 1 (int (float area.Height / (80. * screen.Scaling)))
-                    window.Position <- PixelPoint(area.Right - int (float (slot / rows + 1) * 400. * screen.Scaling),
-                                                  area.Y + 8 + int (float (slot % rows) * 80. * screen.Scaling))
+                    let rows = max 1 (int (float area.Height / (108. * screen.Scaling)))
+                    window.Position <- PixelPoint(area.Right - int (float (slot / rows + 1) * 430. * screen.Scaling),
+                                                  area.Y + 8 + int (float (slot % rows) * 108. * screen.Scaling))
                 let approved = if share.Control then share.ApproveControl(new DesktopInputSink()) else share.Approve()
                 resume ()
                 if not approved then close ()
@@ -107,14 +145,30 @@ module RemoteDesktopHost =
                 if share.AutoApproved then beginShare false
                 else
                     pause <- Some(service.PauseInput())
-                    let route = if share.Relayed then "Через посредника. " else "Прямое соединение. "
-                    let audio = if share.Audio then " Также будет слышен системный звук." else ""
-                    let warning =
-                        if share.Control then "Будет виден весь экран. Пользователь сможет управлять мышью и клавиатурой, открывать приложения и менять файлы."
-                        else "Будут видны окна и уведомления на основном мониторе. Управление недоступно."
-                    let title = if share.Control then "Разрешить управление ПК?" else "Показать основной экран?"
-                    let grant = if share.NeedsPermission then "\n\nРазрешение сохранится. Без отметки ниже каждый сеанс нужно подтверждать." else ""
-                    consent window title share.Name share.DeviceId (route + warning + audio + grant) true "Разрешить" close beginShare
+                    let title () =
+                        if share.Control then Locale.Text("Разрешить управление ПК?","Allow remote control of this PC?")
+                        else Locale.Text("Показать основной экран?","Share your main screen?")
+                    let detail () =
+                        let route =
+                            if share.Relayed then Locale.Text("Через посредника. ","Relayed connection. ")
+                            else Locale.Text("Прямое соединение. ","Direct connection. ")
+                        let warning =
+                            if share.Control then
+                                Locale.Text("Пользователь увидит весь экран, сможет управлять мышью и клавиатурой, открывать приложения и менять файлы.",
+                                            "This user can see the entire screen, use your mouse and keyboard, open apps and change files.")
+                            else
+                                Locale.Text("Будут видны окна и уведомления на основном мониторе. Управление недоступно.",
+                                            "Windows and notifications on the main monitor will be visible. Remote control is disabled.")
+                        let audio =
+                            if share.Audio then Locale.Text(" Также будет слышен системный звук."," System audio will also be shared.")
+                            else ""
+                        let grant =
+                            if share.NeedsPermission then
+                                Locale.Text("\n\nРазрешение сохранится. Без отметки ниже каждый сеанс нужно подтверждать.",
+                                            "\n\nThis permission will be saved. Unless you check the box below, each session requires approval.")
+                            else ""
+                        route + warning + audio + grant
+                    consent window title share.Name share.DeviceId detail true (button "Разрешить" "Allow") close beginShare
                 task {
                     do! share.Ended
                     Dispatcher.UIThread.Post(fun () -> if window.IsVisible then window.Close())
@@ -136,6 +190,7 @@ module RemoteDesktopHost =
         service.SetAudioCapture(fun () -> new WindowsAudio(true))
         service.SetAudioPlayer(fun () -> new WindowsAudio(false))
         service.SetEconomy(Func<IDesktopEncoder>(WindowsVideo.Economy), Func<byte[]>(PrimaryScreen.CaptureEconomy))
+        service.SetCaptureGuard(Action(PrimaryScreen.CheckDesktop))
         service.SetEncoder(Func<IDesktopEncoder>(WindowsVideo.Encoder))
         service.SetFullHD(Func<IDesktopEncoder>(WindowsVideo.FullHD),Func<byte[]>(PrimaryScreen.CaptureFullHD))
         service.SetDecoder(Func<int,int,IDesktopDecoder>(fun w h -> WindowsVideo.Decoder(w,h)))

@@ -1,50 +1,428 @@
 <Application xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             x:Class="Relaydo.App"
-             xmlns:local="using:Relaydo"
+             x:Class="Relaydo.App" xmlns:local="using:Relaydo"
              RequestedThemeVariant="Default">
-             <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
-
     <Application.Resources>
         <ResourceDictionary>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="CanvasBrush">#F1F4FA</SolidColorBrush>
+                    <SolidColorBrush x:Key="AccentBrush">#275DF5</SolidColorBrush>
+                    <SolidColorBrush x:Key="AccentSoftBrush">#E8EFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="CanvasBrush">#F4F6FA</SolidColorBrush>
                     <SolidColorBrush x:Key="SheetBrush">#FFFFFF</SolidColorBrush>
-                    <SolidColorBrush x:Key="LineBrush">#DFE5F0</SolidColorBrush>
-                    <SolidColorBrush x:Key="ReplyBrush">#E3EAFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="RailBrush">#FFFFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="SubtleBrush">#F1F4F9</SolidColorBrush>
+                    <SolidColorBrush x:Key="LineBrush">#E0E5EF</SolidColorBrush>
+                    <SolidColorBrush x:Key="InkBrush">#171D2C</SolidColorBrush>
+                    <SolidColorBrush x:Key="MutedBrush">#606C80</SolidColorBrush>
+                    <SolidColorBrush x:Key="ReplyBrush">#E6EFFF</SolidColorBrush>
+                    <SolidColorBrush x:Key="SuccessBrush">#087856</SolidColorBrush>
+                    <SolidColorBrush x:Key="SuccessSoftBrush">#E7F7F1</SolidColorBrush>
+                    <SolidColorBrush x:Key="DangerBrush">#BC3243</SolidColorBrush>
+                    <SolidColorBrush x:Key="DangerSoftBrush">#FFF1F2</SolidColorBrush>
+                    <SolidColorBrush x:Key="NeutralHoverBrush">#EDF1F8</SolidColorBrush>
+                    <SolidColorBrush x:Key="NeutralPressedBrush">#E1E7F0</SolidColorBrush>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="CanvasBrush">#10131C</SolidColorBrush>
-                    <SolidColorBrush x:Key="SheetBrush">#1B202E</SolidColorBrush>
-                    <SolidColorBrush x:Key="LineBrush">#30384C</SolidColorBrush>
-                    <SolidColorBrush x:Key="ReplyBrush">#263963</SolidColorBrush>
+                    <SolidColorBrush x:Key="AccentBrush">#82A8FF</SolidColorBrush>
+                    <SolidColorBrush x:Key="AccentSoftBrush">#21335B</SolidColorBrush>
+                    <SolidColorBrush x:Key="CanvasBrush">#0F1219</SolidColorBrush>
+                    <SolidColorBrush x:Key="SheetBrush">#191D26</SolidColorBrush>
+                    <SolidColorBrush x:Key="RailBrush">#151820</SolidColorBrush>
+                    <SolidColorBrush x:Key="SubtleBrush">#232936</SolidColorBrush>
+                    <SolidColorBrush x:Key="LineBrush">#2B3240</SolidColorBrush>
+                    <SolidColorBrush x:Key="InkBrush">#F1F4FC</SolidColorBrush>
+                    <SolidColorBrush x:Key="MutedBrush">#A8B3C6</SolidColorBrush>
+                    <SolidColorBrush x:Key="ReplyBrush">#203258</SolidColorBrush>
+                    <SolidColorBrush x:Key="SuccessBrush">#50D5AD</SolidColorBrush>
+                    <SolidColorBrush x:Key="SuccessSoftBrush">#153830</SolidColorBrush>
+                    <SolidColorBrush x:Key="DangerBrush">#FF92A0</SolidColorBrush>
+                    <SolidColorBrush x:Key="DangerSoftBrush">#41212B</SolidColorBrush>
+                    <SolidColorBrush x:Key="NeutralHoverBrush">#282F3E</SolidColorBrush>
+                    <SolidColorBrush x:Key="NeutralPressedBrush">#323B4C</SolidColorBrush>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+            <SolidColorBrush x:Key="PrimaryBrush">#275DF5</SolidColorBrush>
+            <SolidColorBrush x:Key="PrimaryHoverBrush">#1849D6</SolidColorBrush>
+            <local:GlyphConverter x:Key="Glyph"/>
+            <StreamGeometry x:Key="I.devices">M13 16H4Q2 16 2 14V6Q2 4 4 4H17Q19 4 19 6V7 M9 16V20M5 20H13 M17 9H21Q22 9 22 10V20Q22 21 21 21H17Q16 21 16 20V10Q16 9 17 9M18.5 18.5H19.5</StreamGeometry>
+            <StreamGeometry x:Key="I.desktop">M4 4 H20 Q22 4 22 6 V15 Q22 17 20 17 H4 Q2 17 2 15 V6 Q2 4 4 4 M12 17 V21 M7 21 H17</StreamGeometry>
+            <StreamGeometry x:Key="I.phone">M7 2 H17 Q19 2 19 4 V20 Q19 22 17 22 H7 Q5 22 5 20 V4 Q5 2 7 2 M10.5 19 H13.5 M10 5 H14</StreamGeometry>
+            <StreamGeometry x:Key="I.files">M7 3V20M2 8L7 3L12 8 M17 21V4 M12 16L17 21L22 16</StreamGeometry>
+            <StreamGeometry x:Key="I.folder">M2 7 Q2 5 4 5H9L11 7H20Q22 7 22 9V18Q22 20 20 20H4Q2 20 2 18Z M2 10H22</StreamGeometry>
+            <StreamGeometry x:Key="I.plugin">M4 4H9V3.5A2.5 2.5 0 0 1 14 3.5V4H19V9H20A2.5 2.5 0 0 1 20 14H19V20H14V19A2.5 2.5 0 0 0 9 19V20H4V14H5A2.5 2.5 0 0 0 5 9H4Z</StreamGeometry>
+            <StreamGeometry x:Key="I.apps">M4 3H9Q10 3 10 4V9Q10 10 9 10H4Q3 10 3 9V4Q3 3 4 3 M4 14H9Q10 14 10 15V20Q10 21 9 21H4Q3 21 3 20V15Q3 14 4 14 M15 14H20Q21 14 21 15V20Q21 21 20 21H15Q14 21 14 20V15Q14 14 15 14 M17.5 2L22 6.5 17.5 11 13 6.5Z</StreamGeometry>
+            <StreamGeometry x:Key="I.relay">M9 5A3 3 0 1 1 15 5A3 3 0 1 1 9 5 M2 18A3 3 0 1 1 8 18A3 3 0 1 1 2 18 M16 18A3 3 0 1 1 22 18A3 3 0 1 1 16 18 M6.5 15L10.5 8M13.5 8L17.5 15 M8 18H16</StreamGeometry>
+            <StreamGeometry x:Key="I.settings">M10 2H14L14.9 4.5L17 5.7L19.6 5.2L21.6 8.7L19.9 10.6V13.4L21.6 15.3L19.6 18.8L17 18.3L14.9 19.5L14 22H10L9.1 19.5L7 18.3L4.4 18.8L2.4 15.3L4.1 13.4V10.6L2.4 8.7L4.4 5.2L7 5.7L9.1 4.5Z M8.6 12A3.4 3.4 0 1 1 15.4 12A3.4 3.4 0 1 1 8.6 12</StreamGeometry>
+            <StreamGeometry x:Key="I.star">M12 2.5L14.95 8.6L21.8 9.5L16.9 14.3L18.1 21L12 17.8L5.9 21L7.1 14.3L2.2 9.5L9.05 8.6Z</StreamGeometry>
+            <StreamGeometry x:Key="I.arrow">M6 12H19 M13 6L19 12L13 18</StreamGeometry>
+            <StreamGeometry x:Key="I.external">M13 4H20V11M20 4L10 14M10 5H5Q3 5 3 7V19Q3 21 5 21H17Q19 21 19 19V14</StreamGeometry>
+            <StreamGeometry x:Key="I.back">M20 12H4 M10 6L4 12L10 18</StreamGeometry>
+            <StreamGeometry x:Key="I.add">M12 5V19M5 12H19</StreamGeometry>
+            <StreamGeometry x:Key="I.check">M4 12L9 17L20 6</StreamGeometry>
+            <StreamGeometry x:Key="I.close">M6 6L18 18 M6 18L18 6</StreamGeometry>
+            <StreamGeometry x:Key="I.edit">M15 5L19 9M4 20L5 15L16 4Q18 2 20 4Q22 6 20 8L9 19Z</StreamGeometry>
+            <StreamGeometry x:Key="I.globe">M2 12A10 10 0 1 0 22 12A10 10 0 1 0 2 12 M2 12H22M12 2Q3 12 12 22Q21 12 12 2</StreamGeometry>
+            <StreamGeometry x:Key="I.sun">M7 12A5 5 0 1 0 17 12A5 5 0 1 0 7 12 M12 2V4M12 20V22M2 12H4M20 12H22M5 5L6 6M18 18L19 19M5 19L6 18M18 6L19 5</StreamGeometry>
+            <StreamGeometry x:Key="I.moon">M20.8 14.2A9.4 9.4 0 0 1 9.8 3.2 A9.4 9.4 0 1 0 20.8 14.2Z</StreamGeometry>
+            <StreamGeometry x:Key="I.refresh">M20 10A8.3 8.3 0 0 0 5 7L3 10M3 5V10H8M4 14A8.3 8.3 0 0 0 19 17L21 14M21 19V14H16</StreamGeometry>
+            <StreamGeometry x:Key="I.more">M4 12a.9 .9 0 1 1 1.8 0a.9 .9 0 1 1 -1.8 0 M11.1 12a.9 .9 0 1 1 1.8 0a.9 .9 0 1 1 -1.8 0 M18.2 12a.9 .9 0 1 1 1.8 0a.9 .9 0 1 1 -1.8 0</StreamGeometry>
+            <StreamGeometry x:Key="I.send">M21 3L3 10L11 13L14 21Z M11 13L21 3</StreamGeometry>
+            <StreamGeometry x:Key="I.chat">M5 4H19Q22 4 22 7V15Q22 18 19 18H10L4 22V18Q2 17 2 15V7Q2 4 5 4 M7 10H17 M7 13H14</StreamGeometry>
+            <StreamGeometry x:Key="I.clipboard">M8 5H5Q3 5 3 7V20Q3 22 5 22H19Q21 22 21 20V7Q21 5 19 5H16M8 2H16V7H8Z M8 12H16 M8 16H13</StreamGeometry>
+            <StreamGeometry x:Key="I.qr">M3 3H10V10H3ZM14 3H21V10H14ZM3 14H10V21H3ZM14 14V17H17V21H21M20 14H21V16M14 21H14.5</StreamGeometry>
+            <StreamGeometry x:Key="I.search">M3 10A7 7 0 1 1 17 10A7 7 0 1 1 3 10M15 15L21 21</StreamGeometry>
+            <StreamGeometry x:Key="I.ping">M2 12H6L10 4L14 20L18 12H22</StreamGeometry>
+            <StreamGeometry x:Key="I.cloud">M6 18A4.5 4.5 0 0 1 5 9.2A7 7 0 0 1 18.5 8.6A4.8 4.8 0 1 1 18 18Z</StreamGeometry>
+            <StreamGeometry x:Key="I.chevron">M9 6L15 12L9 18</StreamGeometry>
+            <StreamGeometry x:Key="I.remove">M3 6H21M9 6V3H15V6 M5 6L6 21H18L19 6M10 10V17M14 10V17</StreamGeometry>
+            <StreamGeometry x:Key="I.shield">M12 2L21 6V11Q21 17 12 22Q3 17 3 11V6Z M8 12L11 15L16 9</StreamGeometry>
         </ResourceDictionary>
     </Application.Resources>
     <Application.DataTemplates>
         <local:ViewLocator />
     </Application.DataTemplates>
-
     <Application.Styles>
         <FluentTheme>
             <FluentTheme.Palettes>
-                <ColorPaletteResources x:Key="Light" Accent="#3658CC" />
-                <ColorPaletteResources x:Key="Dark" Accent="#9EB4FF" />
+                <ColorPaletteResources x:Key="Light" Accent="#275DF5"/>
+                <ColorPaletteResources x:Key="Dark" Accent="#82A8FF"/>
             </FluentTheme.Palettes>
         </FluentTheme>
+        <Style Selector="Window, UserControl">
+            <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+            <Setter Property="FontSize" Value="14" />
+        </Style>
+        <Style Selector="ToolTip">
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
         <Style Selector="Button">
+            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="MinHeight" Value="38" />
+            <Setter Property="Padding" Value="14,8" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Background" Value="{DynamicResource SheetBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.primary">
+            <Setter Property="Background" Value="{StaticResource PrimaryBrush}" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="Button.subtle, Button.side, Button.foot">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+        </Style>
+        <Style Selector="Button.danger">
+            <Setter Property="Background" Value="{DynamicResource DangerSoftBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+        </Style>
+        <Style Selector="Button.square">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Width" Value="38" />
+            <Setter Property="Height" Value="38" />
+        </Style>
+        <Style Selector="Button.soft">
+            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.side">
+            <Setter Property="Padding" Value="13,10" />
+            <Setter Property="MinHeight" Value="45" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
             <Setter Property="CornerRadius" Value="10" />
-            <Setter Property="MinHeight" Value="36" />
-            <Setter Property="Padding" Value="14,7" />
+            <Setter Property="FontWeight" Value="Medium" />
+        </Style>
+        <Style Selector="Grid.available WrapPanel.pairActions">
+            <Setter Property="Grid.Column" Value="1" />
+            <Setter Property="MaxWidth" Value="330" />
+        </Style>
+        <Style Selector="DockPanel.phone Grid.available Grid.identity">
+            <Setter Property="Grid.ColumnSpan" Value="2" />
+        </Style>
+        <Style Selector="DockPanel.phone Grid.available WrapPanel.pairActions">
+            <Setter Property="Grid.Column" Value="0" />
+            <Setter Property="Grid.Row" Value="1" />
+            <Setter Property="Grid.ColumnSpan" Value="2" />
+            <Setter Property="Margin" Value="0,10,0,0" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+        </Style>
+        <Style Selector="Button.foot">
+            <Setter Property="Padding" Value="2,6" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.switcher">
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="CornerRadius" Value="13" />
+            <Setter Property="Background" Value="{DynamicResource SheetBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="3" />
+        </Style>
+        <Style Selector="DockPanel.phone Border.switcher">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="Button.segment, Button.tool">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Padding" Value="16,6" />
+            <Setter Property="MinHeight" Value="34" />
+        </Style>
+        <Style Selector="DockPanel.phone Button.segment, Button.tool">
+            <Setter Property="Padding" Value="1,5" />
+        </Style>
+        <Style Selector="StackPanel.toolLabel">
+            <Setter Property="Spacing" Value="8" />
+            <Setter Property="Orientation" Value="Horizontal" />
+        </Style>
+        <Style Selector="Grid.compactTools StackPanel.toolLabel">
+            <Setter Property="Orientation" Value="Vertical" />
+            <Setter Property="Spacing" Value="4" />
+        </Style>
+        <Style Selector="Grid.compactTools TextBlock.toolText">
+            <Setter Property="FontSize" Value="11" />
+        </Style>
+        <Style Selector="DockPanel.mini Button.segment">
+            <Setter Property="FontSize" Value="12" />
+        </Style>
+        <Style Selector="DockPanel.mini TextBlock.toolText">
+            <Setter Property="FontSize" Value="10" />
+        </Style>
+        <Style Selector="Button.side.selected, Button.foot.selected, Button.option.selected, Button.tool.selected, Button.segment.selected">
+            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="Button.option.selected">
+            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+        </Style>
+        <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource NeutralHoverBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+        </Style>
+        <Style Selector="Button:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource NeutralPressedBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+        </Style>
+        <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource PrimaryHoverBrush}" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.subtle:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="Transparent" />
         </Style>
         <Style Selector="TextBox, ComboBox">
             <Setter Property="CornerRadius" Value="9" />
-            <Setter Property="MinHeight" Value="38" />
+            <Setter Property="MinHeight" Value="40" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="Background" Value="{DynamicResource SheetBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+            <Setter Property="Padding" Value="12,8" />
+            <Setter Property="FontSize" Value="14" />
+        </Style>
+        <Style Selector="CheckBox, RadioButton, ToggleSwitch">
+            <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="{DynamicResource SheetBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="14" />
+            <Setter Property="Padding" Value="16" />
+        </Style>
+        <Style Selector="Border.token">
+            <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Width" Value="44" />
+            <Setter Property="Height" Value="44" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.badge">
+            <Setter Property="Background" Value="{StaticResource PrimaryBrush}" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Padding" Value="7,2" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.muted">
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="FontSize" Value="13" />
+        </Style>
+        <Style Selector="TextBlock.section">
+            <Setter Property="FontSize" Value="18" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.title">
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBlock.label">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+            <Setter Property="LetterSpacing" Value="1.2" />
+        </Style>
+        <Style Selector="TextBlock.detail">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+        <Style Selector="Path.glyph">
+            <Setter Property="Stroke" Value="{DynamicResource MutedBrush}" />
+            <Setter Property="StrokeThickness" Value="1.8" />
+            <Setter Property="StrokeLineCap" Value="Round" />
+            <Setter Property="StrokeJoin" Value="Round" />
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+        </Style>
+        <Style Selector="Border.token Path.glyph, Button.selected Path.glyph, Button.soft Path.glyph">
+            <Setter Property="Stroke" Value="{DynamicResource AccentBrush}" />
+        </Style>
+        <Style Selector="Button.primary Path.glyph, Button.banner Path.glyph">
+            <Setter Property="Stroke" Value="White" />
+        </Style>
+        <Style Selector="Button.banner">
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="#1AFFFFFF" />
+            <Setter Property="BorderBrush" Value="#38FFFFFF" />
+            <Setter Property="Padding" Value="11,6" />
+            <Setter Property="MinHeight" Value="33" />
+        </Style>
+        <Style Selector="Button.banner:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="#35FFFFFF" />
+            <Setter Property="BorderBrush" Value="#60FFFFFF" />
+        </Style>
+        <Style Selector="Button.banner:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Background" Value="#40FFFFFF" />
+        </Style>
+        <Style Selector="Border.bubble">
+            <Setter Property="CornerRadius" Value="14,14,14,3" />
+            <Setter Property="Padding" Value="14,10" />
+            <Setter Property="Margin" Value="0,4" />
+            <Setter Property="MaxWidth" Value="470" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="Background" Value="{DynamicResource SubtleBrush}" />
+        </Style>
+        <Style Selector="Border.bubble.out">
+            <Setter Property="HorizontalAlignment" Value="Right" />
+            <Setter Property="Background" Value="{DynamicResource ReplyBrush}" />
+            <Setter Property="CornerRadius" Value="14,14,3,14" />
+        </Style>
+        <Style Selector="TabItem">
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="FontWeight" Value="Medium" />
+        </Style>
+        <Style Selector="TabControl.shell /template/ ItemsPresenter">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="TabControl.shell">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="DockPanel.phone Border.card">
+            <Setter Property="Padding" Value="14" />
+            <Setter Property="CornerRadius" Value="13" />
+        </Style>
+        <Style Selector="DockPanel.phone Button:not(.foot)">
+            <Setter Property="MinHeight" Value="42" />
+        </Style>
+        <Style Selector="DockPanel.phone TextBox">
+            <Setter Property="MinHeight" Value="44" />
+        </Style>
+        <Style Selector="DockPanel.phone TabItem">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Padding" Value="8,8" />
+        </Style>
+        <Style Selector="DockPanel.phone TextBlock.section">
+            <Setter Property="FontSize" Value="17" />
+        </Style>
+        <Style Selector="DockPanel.phone TextBlock.title">
+            <Setter Property="FontSize" Value="15" />
         </Style>
         <Style Selector="TextBox">
             <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="PlaceholderForeground" Value="{DynamicResource MutedBrush}" />
+        </Style>
+        <Style Selector="DockPanel.phone TextBlock.wideLabel">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="DockPanel.phone Border.token">
+            <Setter Property="Width" Value="36" />
+            <Setter Property="Height" Value="36" />
+        </Style>
+        <Style Selector="DockPanel.phone Button.banner">
+            <Setter Property="MinHeight" Value="36" />
+        </Style>
+        <Style Selector="DockPanel.phone Button.square">
+            <Setter Property="MinHeight" Value="38" />
+        </Style>
+        <Style Selector="Expander">
+            <Setter Property="Background" Value="{DynamicResource SheetBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="Foreground" Value="{DynamicResource InkBrush}" />
+        </Style>
+        <Style Selector="Expander /template/ ToggleButton#ExpanderHeader">
+            <Setter Property="Background" Value="{DynamicResource SheetBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+            <Setter Property="CornerRadius" Value="12" />
+        </Style>
+        <Style Selector="Button.side:disabled /template/ ContentPresenter#PART_ContentPresenter, Button.subtle:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="ComboBox">
+            <Setter Property="PlaceholderForeground" Value="{DynamicResource MutedBrush}" />
+        </Style>
+        <Style Selector="TextBlock.tabLabel">
+            <Setter Property="FontSize" Value="11" />
+        </Style>
+        <Style Selector="DockPanel.mini TextBlock.tabLabel">
+            <Setter Property="FontSize" Value="10" />
+        </Style>
+        <Style Selector="StackPanel.footItems">
+            <Setter Property="Orientation" Value="Vertical" />
+            <Setter Property="Spacing" Value="4" />
+        </Style>
+        <Style Selector="DockPanel.widePhone StackPanel.footItems">
+            <Setter Property="Orientation" Value="Horizontal" />
+            <Setter Property="Spacing" Value="7" />
+        </Style>
+        <Style Selector="Button.foot:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource PrimaryHoverBrush}" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderBrush" Value="Transparent" />
         </Style>
     </Application.Styles>
 </Application>

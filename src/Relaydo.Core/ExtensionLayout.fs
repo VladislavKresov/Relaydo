@@ -19,7 +19,9 @@ type ExtensionLayout =
       Chat: (string * string) option }
 
 module ExtensionLayout =
-    let tryRead (action: ExtensionAction) =
+    /// Resolve display strings only. Every terminal must validate the same layout,
+    /// including translations in languages other than the one being displayed.
+    let tryReadLocalized (language: string) (action: ExtensionAction) =
         try
             let root = (JsonNode.Parse action.Ui |> nonNull).AsObject()
             let values = (JsonNode.Parse action.Example |> nonNull).AsObject()
@@ -28,12 +30,20 @@ module ExtensionLayout =
             check (values.Count <= 32 && values |> Seq.forall (fun kv -> kv.Value :? JsonValue))
             let names = HashSet<string>()
             let mutable count = 0
-            let label o key =
+            let required o key =
                 let s = Json.str o key |> Option.defaultValue ""
                 check (s.Length > 0 && s.Length <= 160 && not (s |> Seq.exists Char.IsControl))
                 s
+            let label (o: JsonObject) key =
+                let mutable display = required o key
+                for code in [ "ru"; "en" ] do
+                    let localized = key + "." + code
+                    if o.ContainsKey localized then
+                        let value = required o localized
+                        if language = code then display <- value
+                display
             let bind o =
-                let name = label o "bind"
+                let name = required o "bind"
                 check (values.ContainsKey name && names.Add name)
                 name
             let rec children depth (o: JsonObject) =
@@ -44,7 +54,7 @@ module ExtensionLayout =
                     count <- count + 1
                     check (count <= 48)
                     let item = (nonNull child).AsObject()
-                    match label item "type" with
+                    match required item "type" with
                     | "text" -> yield Caption(label item "text")
                     | "section" -> yield Section(label item "label", children (depth+1) item)
                     | "row" -> yield Row(children (depth+1) item)
@@ -63,6 +73,9 @@ module ExtensionLayout =
             check (names.Count = values.Count)
             Some { DynamicChoices = action.Mode = "stream" && Json.bool root "dynamicChoices" = Some true; Widgets = widgets; Chat = chat; Submit = label root "submit" }
         with _ -> None
+
+    /// Read the mandatory source text regardless of the current UI language.
+    let tryRead action = tryReadLocalized "" action
 
     /// Keep complete recent turns within the stream start request's 32 KiB envelope.
     let withHistory (input: string) (turns: (string * string) list) =

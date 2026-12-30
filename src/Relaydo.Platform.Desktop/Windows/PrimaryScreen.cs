@@ -19,7 +19,7 @@ public static class PrimaryScreen
         if (!ok) throw new InvalidOperationException("Основной экран Windows недоступен. Демонстрация остановлена.");
     }
 
-    internal static void CheckDesktop() =>
+    public static void CheckDesktop() =>
         Check(GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), InputDesktop,
             out int active, sizeof(int), out _) && active != 0);
 

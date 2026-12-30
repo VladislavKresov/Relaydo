@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="RelaydoPromptLight" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/relaydo_prompt</item>
+        <item name="android:colorBackground">#FFFFFF</item>
+        <item name="android:colorAccent">#275DF5</item>
+        <item name="android:textColorPrimary">#171C27</item>
+        <item name="android:textColorSecondary">#525D71</item>
+    </style>
+    <style name="RelaydoPromptDark" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:windowBackground">@drawable/relaydo_prompt</item>
+        <item name="android:colorBackground">#202632</item>
+        <item name="android:colorAccent">#82A8FF</item>
+        <item name="android:textColorPrimary">#F5F7FC</item>
+        <item name="android:textColorSecondary">#C2CAD9</item>
+    </style>
+    <style name="RelaydoSharingLight" parent="@style/RelaydoPromptLight">
+        <item name="android:colorAccent">#AC1D36</item>
+    </style>
+    <style name="RelaydoSharingDark" parent="@style/RelaydoPromptDark">
+        <item name="android:colorAccent">#FF9CAD</item>
+    </style>
+</resources>

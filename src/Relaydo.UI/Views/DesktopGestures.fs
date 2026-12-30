@@ -9,9 +9,12 @@ open Avalonia.Layout
 open Avalonia.Controls.Primitives
 open Avalonia.Interactivity
 open Avalonia.Media
+open Relaydo
 open Relaydo.Core
 
 module internal DesktopGestures =
+    let private tr ru en = Locale.Text(ru, en)
+
     let private vk (key: Key) =
         match key with
         | Key.Escape -> 27 | Key.LWin -> 91 | Key.RWin -> 92 | Key.Apps -> 93
@@ -40,18 +43,19 @@ module internal DesktopGestures =
             for k in List.rev codes do key InputKind.KeyUp k
             for _,toggle in modifiers do toggle.IsChecked <- Nullable false
         let line () =
-            let strip = StackPanel(Orientation = Orientation.Horizontal, Spacing = 5.)
+            let strip = StackPanel(Orientation = Orientation.Horizontal, Spacing = 6.)
             let view = ScrollViewer(Content = strip, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
                                     HorizontalScrollBarVisibility = ScrollBarVisibility.Auto)
             tools.Children.Add view
             strip
         let add (strip: StackPanel) (label: string) codes =
-            let b = Button(Content = label, Padding = Thickness(11.,6.), MinHeight = 36.)
+            let b = Button(Content = label, Padding = Thickness(12.,6.), MinHeight = 42., MinWidth = 42., HorizontalContentAlignment = HorizontalAlignment.Center)
             b.Click.Add(fun _ -> chord codes)
             strip.Children.Add b
         let row = Grid(ColumnDefinitions = ColumnDefinitions("*,Auto"), ColumnSpacing = 6.)
-        let entry = TextBox(PlaceholderText = (if phone then "Текст · Android 13+" else "Текст для ПК"), MaxLength = 256)
-        let submit = Button(Content = "Ввести")
+        let entry = TextBox(PlaceholderText = (if phone then tr "Ввод текста · Android 13+" "Text input · Android 13+" else tr "Текст для ПК" "Text for the PC"), MaxLength = 256)
+        let submit = Button(Content = tr "Ввести" "Type", MinHeight = 42.)
+        submit.Classes.Add "primary"
         let commit () =
             for c in (entry.Text |> Option.ofObj |> Option.defaultValue "") do
                 if not (Char.IsControl c) then key InputKind.Character (int c)
@@ -68,22 +72,23 @@ module internal DesktopGestures =
         tools.Children.Add row
         let system = line ()
         if phone then
-            for label,k in ["Назад",27; "Домой",36; "Недавние",93; "Уведомления",112; "Настройки",113] do
+            for label,k in [tr "Назад" "Back",27; tr "Домой" "Home",36; tr "Недавние" "Recents",93
+                            tr "Уведомления" "Notifications",112; tr "Настройки" "Settings",113] do
                 add system label [k]
         else
             for label,k in ["Ctrl",162; "Alt",164; "Shift",160; "Win",91] do
-                let t = ToggleButton(Content = label, Padding = Thickness(11.,6.), MinHeight = 36.)
+                let t = ToggleButton(Content = label, Padding = Thickness(12.,6.), MinHeight = 42., MinWidth = 42., HorizontalContentAlignment = HorizontalAlignment.Center)
                 modifiers.Add(k,t)
                 system.Children.Add t
-            add system "Пуск" [91]
+            add system (tr "Пуск" "Start") [91]
             for label,keys in ["Alt+Tab",[164;9]; "Win+D",[91;68]; "Win+E",[91;69]; "Alt+F4",[164;115]
                                "Ctrl+Shift+Esc",[162;160;27]; "Ctrl+C",[162;67]; "Ctrl+V",[162;86]] do
                 add system label keys
         let nav = line ()
-        for label,k in ["Esc",27;"Tab",9;"←",37;"↑",38;"↓",40;"→",39;"⌫",8;"Enter",13;"Del",46;"Пробел",32] do
+        for label,k in ["Esc",27;"Tab",9;"←",37;"↑",38;"↓",40;"→",39;"⌫",8;"Enter",13;"Del",46;tr "Пробел" "Space",32] do
             add nav label [k]
         if not phone then
-            for label,k in ["Home",36;"End",35;"PgUp",33;"PgDn",34;"Ins",45;"Caps",20;"Меню",93
+            for label,k in ["Home",36;"End",35;"PgUp",33;"PgDn",34;"Ins",45;"Caps",20;tr "Меню" "Menu",93
                             "PrtSc",44;"Pause",19;"Num Lock",144;"Scroll Lock",145] do
                 add nav label [k]
             let fn = line ()
@@ -119,7 +124,7 @@ module internal DesktopGestures =
         let mutable active = true
         let showFocus = controller.IsSome && OperatingSystem.IsWindows()
         let localHint () =
-            if showFocus && active then hint.Text <- "Клавиатура локально · щёлкните по экрану для управления"
+            if showFocus && active then hint.Text <- tr "Ввод на этом ПК · нажмите на экран для управления" "Local input · click the screen to control"
         localHint ()
         let held = HashSet<int>()
         let reset () =
@@ -149,8 +154,8 @@ module internal DesktopGestures =
                     try
                         let hwnd = (nonNull (window.TryGetPlatformHandle())).Handle
                         capture <- Some(bind.Invoke(hwnd,Action<int,bool>(sendKey)))
-                        hint.Text <- "Клавиатура на хосте · Ctrl + Alt + F12 для возврата · Ctrl + колесо для масштаба"
-                    with _ -> hint.Text <- "Системные сочетания доступны на панели клавиш"
+                        hint.Text <- tr "Ввод на хосте · Ctrl + Alt + F12 для возврата" "Remote input · Ctrl + Alt + F12 to release"
+                    with _ -> hint.Text <- tr "Сочетания доступны на панели клавиш" "Use the keyboard panel for system shortcuts"
                 | _ -> ()
         surface.Focusable <- true
         surface.GotFocus.Add(fun _ -> focus ())
@@ -159,7 +164,7 @@ module internal DesktopGestures =
             if points.ContainsKey e.Pointer.Id || mouseDown || panning then reset ())
         if controller.IsSome then
             keyboard tools phone key
-            tools.IsVisible <- phone
+            tools.IsVisible <- phone && surface.Bounds.Height > 550.
             let route down (e: KeyEventArgs) =
                 let code = vk e.Key
                 if active && code > 0 then

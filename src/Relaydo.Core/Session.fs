@@ -25,15 +25,16 @@ type PeerUnavailableException(message: string) =
 
 /// One NetSync connection, seen the same way from the server side (NetConnection) and the client side (NetClient).
 type internal ILink =
-    abstract Send: channel: byte * data: byte[] -> Task
+    abstract Send: channel: byte * data: ReadOnlyMemory<byte> -> Task
     abstract Close: unit -> unit
     abstract RemoteEndPoint: IPEndPoint | null
     abstract PingMs: int
+    abstract TcpPingMs: int
     abstract IsDegraded: bool
 
 /// An application-level session with one device over one NetSync connection.
 [<Sealed>]
-type Session internal (id: int64, direction: SessionDirection, peerKey: byte[], link: ILink, isRelayed: bool) =
+type Session internal (id: int64, direction: SessionDirection, peerKey: byte[], link: ILink, relayDeviceId: string option) =
     let pending = ConcurrentDictionary<uint32, TaskCompletionSource<byte[]>>()
     let ended = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
     let ready = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
@@ -48,12 +49,15 @@ type Session internal (id: int64, direction: SessionDirection, peerKey: byte[], 
 
     member _.Id = id
     member _.Direction = direction
-    member _.IsRelayed = isRelayed
+    member _.IsRelayed = relayDeviceId.IsSome
+    member _.RelayDeviceId = relayDeviceId
     member _.PeerKey = peerKey
     member val PeerDeviceId = NetIdentity.GetFingerprint peerKey
     member _.PeerInfo = peerInfo
     member _.RemoteEndPoint = link.RemoteEndPoint
     member _.PingMs = link.PingMs
+    /// Round trip on the RPC transport, in milliseconds. -1 until NetSync has a sample.
+    member internal _.TcpPingMs = link.TcpPingMs
     member _.IsDegraded = link.IsDegraded
     member _.IsClosed = Volatile.Read(&closed) = 1
     member val OpenedAt = DateTimeOffset.Now
@@ -75,14 +79,14 @@ type Session internal (id: int64, direction: SessionDirection, peerKey: byte[], 
         if Volatile.Read(&closed) = 1 then
             Task.FromException(PeerUnavailableException "Соединение с устройством закрыто")
         else
-            link.Send(Channels.Control, Message.encode message)
+            link.Send(Channels.Control, Message.encodeMemory message)
 
     /// Sends a raw frame on another channel (bulk data). Waits while the channel's window is full.
     member internal _.SendOn(channel: byte, data: byte[]) : Task =
         if Volatile.Read(&closed) = 1 then
             Task.FromException(PeerUnavailableException "Соединение с устройством закрыто")
         else
-            link.Send(channel, data)
+            link.Send(channel, ReadOnlyMemory data)
 
     /// Calls a method registered on the peer. Throws RpcException on an error status,
     /// PeerUnavailableException when the session closes, TimeoutException on timeout.

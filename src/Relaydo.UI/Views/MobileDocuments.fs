@@ -1,11 +1,13 @@
 namespace Relaydo.Views
 
+open Relaydo
 open System
 open System.IO
 open System.Threading.Tasks
 open Avalonia.Controls
 open Avalonia.Platform.Storage
 open Relaydo.Core
+open Relaydo.ViewModels
 
 /// Android document providers grant stream access. Snapshot the selection so a queued
 /// transfer remains readable after the system picker revokes its temporary grant.
@@ -21,7 +23,7 @@ module internal MobileDocuments =
             task {
                 count <- count + 1
                 if depth > 64 || count > Relaydo.Protocol.Files.MaxEntries then
-                    invalidOp "Слишком много вложенных папок или файлов"
+                    invalidOp (Locale.Text("Слишком много вложенных папок или файлов", "Too many nested folders or files."))
                 let name = SafePath.uniqueName parent (SafePath.sanitizeName item.Name) (fun _ -> false)
                 let path = Path.Combine(parent, name)
                 match item with
@@ -45,7 +47,7 @@ module internal MobileDocuments =
                     with ex -> error <- Some ex
                     do! children.DisposeAsync()
                     error |> Option.iter raise
-                | _ -> invalidOp "Неизвестный тип документа"
+                | _ -> invalidOp (Locale.Text("Неизвестный тип документа", "Unknown document type."))
                 return path
             }
         task {
@@ -69,7 +71,7 @@ module internal MobileDocuments =
                     try
                         return! Task.Run<string list>(fun () -> importItems share items)
                     with ex ->
-                        report $"Не удалось прочитать документы: {ex.Message}"
+                        report (Locale.Text($"Не удалось прочитать документы: {LocalText.error ex.Message}", $"Could not read the documents. {LocalText.error ex.Message}"))
                         return []
             finally
                 for item in items do item.Dispose()
@@ -87,7 +89,7 @@ module internal MobileDocuments =
             |> Seq.map (fun file -> Path.GetRelativePath(path, file))
             |> Seq.filter (fun name -> not (name.StartsWith(".relaydo-", StringComparison.Ordinal)))
             |> Seq.sort |> Seq.toArray
-        status.Text <- if names.Length = 0 then "Пока нет файлов" else "Выберите файл для сохранения"
+        status.Text <- if names.Length = 0 then (Locale.Text("Пока нет файлов", "No files yet")) else (Locale.Text("Выберите файл для сохранения", "Select a file to save"))
         list.ItemsSource <- names
         list.SelectedIndex <- if names.Length = 0 then -1 else 0
         save.IsEnabled <- names.Length > 0
@@ -107,8 +109,8 @@ module internal MobileDocuments =
                                 use! output = file.OpenWriteAsync()
                                 do! input.CopyToAsync(output)
                                 do! output.FlushAsync()
-                                status.Text <- "Файл сохранён"
-                        with ex -> status.Text <- ex.Message
+                                status.Text <- (Locale.Text("Файл сохранён", "File saved"))
+                        with ex -> status.Text <- LocalText.error ex.Message
                     finally save.IsEnabled <- true
                 | _ -> ()
             }

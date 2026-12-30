@@ -27,10 +27,14 @@ jobs:
           global-json-file: global.json
       - name: Build
         run: dotnet build Relaydo.Desktop.slnf -c Release
+      - name: Check UI translations
+        run: dotnet fsi scripts/Test-Localization.fsx
       - name: Test
         env:
           RELAYDO_TEST_LOG: ${{ github.workspace }}/TestResults/nodes
         run: dotnet test tests/Relaydo.Core.Tests -c Release --no-build --logger trx --results-directory TestResults
+      - name: Test video conversion
+        run: dotnet test tests/Relaydo.Video.Tests -c Release --no-build --logger trx --results-directory TestResults
       - uses: actions/upload-artifact@v4
         if: always()
         with:

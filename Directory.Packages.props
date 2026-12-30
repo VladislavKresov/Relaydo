@@ -14,7 +14,7 @@
   </ItemGroup>
   <ItemGroup Label="Network">
     <!-- Always the latest NetSync: Dependabot bumps it, CI also builds against NetSync main. -->
-    <PackageVersion Include="NetSync" Version="2.0.0-rc.9" />
+    <PackageVersion Include="NetSync" Version="2.0.0-rc.10" />
   </ItemGroup>
 
   <ItemGroup Label="Avalonia (keep versions in sync)">
