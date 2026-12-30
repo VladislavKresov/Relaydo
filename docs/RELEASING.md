@@ -1,35 +1,19 @@
-# Выпуски Relaydo
+# Releasing Relaydo
 
-Официальные сборки размещаются в [GitHub Releases](https://github.com/VladislavKresov/Relaydo/releases). Каталог `artifacts/` предназначен для локального вывода и исключён из Git.
+The [main release](https://github.com/VladislavKresov/Relaydo/releases/latest) contains the Windows x64 ZIP, the Ubuntu x86_64 tarball, the signed Android APK, their SHA-256 files and the plugin feed. Write the release title, the changelog and all primary release information in English.
 
-## Windows x64
+## Prepare a stable release
 
-1. Убедитесь, что CI прошёл для выбранного коммита в `main`. Создайте и отправьте аннотированный тег формата `vMAJOR.MINOR.PATCH`.
-2. Workflow [Release](../.github/workflows/release.yml) проверит тег, соберёт решение и запустит тесты для коммита с тегом. После проверок он соберёт переносимый `Relaydo.exe`, упакует его в ZIP с лицензией и добавит файл SHA-256. Версия приложения берётся из тега.
-3. Скачайте ZIP из черновика и проверьте контрольную сумму. На двух Windows-ПК распакуйте пакет и спарьте устройства. Проверьте запуск под обычной учётной записью, запуск после входа в Windows, закрытие в трей и команду «Выход». Для проверки автозапуска используйте обычный профиль приложения.
-4. На обоих ПК включите плагин буфера и выдайте право чтения на источнике. Проверьте изображение и папку. Нажатие «Прочитать» должно показать снимок, а «Скопировать» сделать его доступным для вставки. Откройте общую папку, зайдите в подпапку и обновите её содержимое. Отзовите доступ и убедитесь, что повторный запрос отклонён.
-5. Проверьте заметки к выпуску и опубликуйте черновик. После публикации на предыдущей переносимой сборке нажмите **Check for updates** и **Download and restart**. Проверьте новую версию, сохранение настроек и отсутствие повторного предложения обновиться.
+1. Set the version in `Directory.Build.props`. Increase `ApplicationVersion` in the Android project for each new APK. Update [CHANGELOG.md](../CHANGELOG.md) and check the download links in the README.
+2. Run the core, video and localization checks. Push a branch matching `ci/linux-*` to exercise the packaged desktop app on Ubuntu. The [Linux workflow](../.github/workflows/linux.yml) runs a private D-Bus portal with synthetic PipeWire video, Xvfb with and without MIT-SHM, XDG shortcut tests, upgrade checks and a tray host with a window manager.
+3. Build the APK from the release commit for ARM64 and x86_64. Use the existing release key outside the repository. Verify the app ID, version, ABIs and signing certificate against the previous release. Test installing over the old version.
+4. After CI passes on `main`, push annotated tags `v<version>` and `android-<version>` for the same commit. The [Release workflow](../.github/workflows/release.yml) prepares a draft with the tested Ubuntu package and the portable Windows package. Both desktop builds include .NET.
+5. Add the signed APK and checksum to the main draft. Include the verified `plugins.json` catalog. Prepare a second draft with the identical APK and checksum on the Android tag. Existing Android clients look up that tag. Verify all file names, digests and the target commit before publication.
+6. Publish the Android release without making it latest. Publish the main stable release as latest. Windows checks the latest release, Ubuntu checks `linux-*` and `v*`, and Android checks `android-*`. Do not replace assets of an existing published version.
+7. Download the public files and verify their hashes. Check that the previous versions detect the update, keep their profiles and stop offering it after installation. Keep signing keys, credentials and local build outputs out of version control.
 
-## Ubuntu x86_64
+## Platform prereleases
 
-Для пробного прогона отправьте ветку `ci/linux-*`. [Ubuntu x86_64](../.github/workflows/linux.yml) проверяет Wayland на частной шине D-Bus с тестовым видеопотоком PipeWire, захват и ввод на Xvfb с MIT-SHM и без него, установку собранного архива, ярлык XDG и открытие окна.
+Use tags such as `v0.4.0-alpha.1` for desktop previews. The release workflow creates a draft. The separate `linux-<version>-alpha.<number>` workflow publishes an Ubuntu-only prerelease automatically after verification. Do not use the Ubuntu-only tag for a coordinated stable release.
 
-Для выпуска обновите [инструкции](LINUX.md) и отправьте тег `linux-MAJOR.MINOR.PATCH-alpha.N` с коммита, входящего в `main`. После успешных тестов workflow **автоматически публикует** предрелиз только для Linux. Перед публикацией он сверяет SHA-256 обоих загруженных файлов с артефактами тестового задания. Клиент ищет `Relaydo-<версия>-linux-x64.tar.gz` в канале `linux-*` и старых выпусках `v*`.
-
-## Предрелизы
-
-Для тестовых выпусков используйте тег вида `v0.2.0-rc.1` (также поддерживаются
-`-alpha.N` и `-beta.N`). Workflow пометит черновик как prerelease.
-После публикации такую сборку увидят пользователи, включившие
-«Получать предрелизы». Черновики в список обновлений не попадают.
-
-## Добавление платформы
-
-| Цель | Что понадобится для выпуска |
-|---|---|
-| Windows ARM64 | Переносимый пакет через существующий скрипт и проверка на Windows ARM64 |
-| macOS | Раздельные цели по архитектурам, пакет приложения, подпись, нотариализация и проверка установки |
-| Android | Сборка APK или AAB, подпись через секреты GitHub Actions и проверка на устройстве |
-| iOS | Сборка архива на macOS, подпись Apple и распространение через TestFlight или App Store |
-
-Для новой цели добавьте проверку в CI и отдельную запись в матрицу упаковки либо отдельное задание, если нужен другой инструмент или способ распространения. Сборки для GitHub Releases передавайте в задание `draft` как артефакты `release-*`. Включайте платформу в список поддерживаемых после проверки на целевой ОС. Секреты подписи храните в GitHub Actions и используйте только в сценарии выпуска.
+Preview users must enable **Include prereleases** to see a preview. Stable releases are visible with that setting on or off.

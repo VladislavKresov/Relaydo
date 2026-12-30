@@ -1,48 +1,63 @@
 # Relaydo
 
-[Русский](README.ru.md)
+[Русский](README.ru.md) · [Ubuntu guide](docs/LINUX.md)
 
-Relaydo connects trusted devices so you can send messages, files, and clipboard text. It supports shared folders and connections through an intermediate Relaydo device.
+Relaydo connects trusted Windows PCs, Ubuntu computers and Android devices. Send messages and files, share folders or view and control another device. Devices can connect directly or through a third device running Relaydo. You choose what each device can access.
 
-## Download
+## Download Relaydo 0.3.0
 
-Download the portable Windows x64 ZIP from [GitHub Releases](https://github.com/VladislavKresov/Relaydo/releases). Extract it and run `Relaydo.exe`. To install a newer version, open **Settings**, select **Check for updates** and confirm the download.
+Choose your package under **Assets** on the [0.3.0 stable release page](https://github.com/VladislavKresov/Relaydo/releases/tag/v0.3.0).
 
-For **Ubuntu x86_64**, extract the `linux-x64.tar.gz` from [GitHub Releases](https://github.com/VladislavKresov/Relaydo/releases) to a writable folder and run `Relaydo`. Desktop shortcuts and updates are available in **Settings**. See [Ubuntu setup and Remote Desktop](docs/LINUX.md) for Wayland and X11.
+| Platform | Download | First launch |
+| --- | --- | --- |
+| Windows x64 | [`Relaydo-0.3.0-win-x64.zip`](https://github.com/VladislavKresov/Relaydo/releases/download/v0.3.0/Relaydo-0.3.0-win-x64.zip) | Extract the ZIP and run `Relaydo.exe`. |
+| Ubuntu x86_64 | [`Relaydo-0.3.0-linux-x64.tar.gz`](https://github.com/VladislavKresov/Relaydo/releases/download/v0.3.0/Relaydo-0.3.0-linux-x64.tar.gz) | Extract to a writable folder and run `Relaydo`. |
+| Android ARM64 or x86_64 | [`Relaydo-0.3.0-android.apk`](https://github.com/VladislavKresov/Relaydo/releases/download/v0.3.0/Relaydo-0.3.0-android.apk) | Open the APK and confirm installation in Android. |
 
-The macOS, Android, and iOS targets are in development.
+The desktop packages include the .NET runtime. For updates, open **Settings → Relaydo updates → Check for updates** and select **Download and restart**. On Android, select **Download APK**, then open the downloaded file to install it. Ubuntu users on alpha.17 need a [one-time manual upgrade](docs/LINUX.md#updates). From alpha.18 onward, Relaydo checks for updates at startup by default.
 
-## Finding your way around
+## Pair your devices
 
-- **Devices → Available devices** lists nearby devices and those shared by a connected device. Select **Refresh** next to **My devices** to update the list.
-  - To pair directly, select **Show code** on one device and **Add device → Enter code** on the other.
-  - For a shared device, check the relay name below the device name and select **Request pairing**. On the other device, accept the request under **Incoming requests** at the top of **Devices**.
-  - Open a device card for remote desktop, chat, file exchange, clipboard and access permissions. On wide screens chat stays beside the active tool.
-- In **Apps**, launch a local app or one shared by a connected device. You can also launch a remote app from its host’s device card.
-- In **Files**, see transfers and manage the folders you share. To send a file, choose a device and then its **Files** tab.
-- In **Plugins**, manage built-in features. On desktop, use **Plugins → Catalog** to install and update plugins.
-- On Android, pair a device and enable **Settings → Background activity → Stay connected** to reconnect while the app is minimized. Stop from the notification or close the app. Nearby discovery pauses in the background. Android may defer network access during deep sleep.
+On the first device, open **Devices → Show code**. On the second, select **Add device → Enter code**. Once paired, open the other device under **My devices**. Use **Access** to review or revoke its permissions.
 
-## Appearance and language
+### Connect through another device
 
-In **Settings**, choose English or Russian and a light or dark theme. Use **System** to follow the device defaults.
+Suppose your phone and your office PC can both reach your laptop. Pair each with the laptop and keep all three online.
 
-Each device remembers its own theme and language. Both themes use the [Relaydo logo and Pulse palette](docs/brand/index.html).
+1. On the laptop, open the phone’s **Access** tab and enable **Connect to others through this device**.
+2. Still on the laptop, open the office PC’s **Access** tab and enable **Show this device to my peers**.
+3. On the phone, find the office PC under **Devices → Available devices**. Check the relay name and select **Request pairing**.
+4. On the office PC, accept the request under **Devices → Incoming requests**.
+
+If several relays are available, choose one on the device card. Select **Refresh** next to **My devices** to update the list immediately.
+
+## Use a paired device
+
+- **Remote Desktop** — open the device’s **Overview** and request screen sharing or control. Check the requesting device’s name and code before approving. To control Android, enable Relaydo’s accessibility service on the phone. See the [Remote Desktop guide in Russian](docs/REMOTE-DESKTOP.md).
+- **Chat and files** — open a device to send messages or files. The main **Files** page shows transfers and shared folders. **Clipboard** is available on Windows and Android.
+- **Apps and plugins** — open **Apps** to run a local app or one shared by a connected device. Manage built-in features under **Plugins**. On desktop, install and update plugins in **Plugins → Catalog**.
+
+## Settings
+
+- **Ubuntu** — Relaydo has an application icon and a tray icon. With tray support, minimizing or closing the window sends it to the tray by default. Click the tray icon, select **Open Relaydo** or launch the same profile again to restore the window. Select **Quit** to exit. If the tray is unavailable, closing the window exits Relaydo. Control tray behavior under **Minimizing and closing**. **Remote Desktop** shows whether this PC can share its screen and accept control. See the [Ubuntu guide](docs/LINUX.md).
+- **Android** — after pairing, enable **Background activity → Stay connected** to reconnect to trusted devices while the app is minimized. Nearby discovery pauses in the background. Stop from the notification or close the app. Android may defer network access during deep sleep.
+- **Appearance** — choose English or Russian and a light or dark theme on each device. Select **System** to follow the device defaults.
 
 ## Development
 
-Install the .NET SDK specified in [global.json](global.json), then run these commands from the repository root:
+Install the .NET SDK specified in [global.json](global.json). Run these commands from the repository root.
 
-```powershell
+```sh
 dotnet test Relaydo.Desktop.slnf -c Release
 dotnet run --project src/Relaydo.Desktop
 ```
 
+- [Project layout, local builds and network tests](docs/BUILD.md)
 - [Plugin screens and localized labels](docs/PLUGIN-UI.md)
 - [Relaydo API v1, extension SDK and example](docs/EXTENSIONS.md)
-- [Project layout, local builds, and network tests](docs/BUILD.md)
-- [Release process and platform support](docs/RELEASING.md)
 - [Network protocol](docs/PROTOCOL.md)
+- [Release process](docs/RELEASING.md)
+- [Relaydo logo and Pulse palette](docs/brand/index.html)
 
 ## License
 

@@ -1,33 +1,76 @@
-# Relaydo для Ubuntu x86_64
+# Relaydo for Ubuntu x86_64
 
-В этом предрелизе обновляется только Ubuntu. Для подключения можно оставить Windows и Android на alpha.17.
+[Download Relaydo 0.3.0](https://github.com/VladislavKresov/Relaydo/releases/tag/v0.3.0) · [Pair your devices](../README.md#pair-your-devices) · [README in Russian](../README.ru.md)
 
-## Первый запуск
+## First launch
 
-1. Скачайте `Relaydo-…-linux-x64.tar.gz` из раздела **Assets** и распакуйте в постоянную папку, доступную вам для записи. Если используете alpha.17, сначала закройте её. Текущий профиль, настройки и сопряжения находятся отдельно от приложения.
-2. Запустите файл `Relaydo` из распакованной папки. Установка .NET и права администратора для запуска не нужны.
-3. Откройте **Настройки → Рабочий стол → Создать ярлык на рабочем столе**. Если Ubuntu попросит подтверждение, щёлкните ярлык правой кнопкой и выберите **Разрешить запуск**. После перемещения программы создайте ярлык ещё раз.
+Download [`Relaydo-0.3.0-linux-x64.tar.gz`](https://github.com/VladislavKresov/Relaydo/releases/download/v0.3.0/Relaydo-0.3.0-linux-x64.tar.gz) from the stable release. Extract it to a permanent folder you can write to, then run `Relaydo`. The archive includes the .NET runtime. Run Relaydo as your regular user.
 
-В Linux alpha.17 нет встроенного обновления. Начиная с alpha.18 Relaydo проверяет версии при запуске. Нажмите **Настройки → Обновления Relaydo → Скачать и перезапустить**, чтобы установить новую версию. Можно отключить автоматическую проверку или получение предрелизов. Для пакета проверяются размер и SHA-256 по данным GitHub.
+If you prefer the terminal, run these commands from the folder containing the archive.
 
-## Удалённый рабочий стол
+```bash
+mkdir -p "$HOME/Applications"
+tar -xzf Relaydo-0.3.0-linux-x64.tar.gz -C "$HOME/Applications"
+"$HOME/Applications/Relaydo-0.3.0/Relaydo"
+```
 
-1. Подключите доверенное устройство. На управляющем устройстве откройте карточку Ubuntu и нажмите **Запросить управление ПК**. Если достаточно только изображения, выберите **Запросить просмотр экрана**.
-2. Проверьте имя и код устройства на Ubuntu. Разрешите подключение в Relaydo. В **Wayland** выберите экран и подтвердите доступ в системном диалоге. При управлении дайте доступ и к мыши, и к клавиатуре. Сохранённое разрешение Relaydo пропускает только запрос самого приложения. Системное подтверждение нужно для каждого сеанса.
-3. Для завершения нажмите **Остановить** на панели показа либо завершите подключение с клиента. Для следующего зрителя Wayland откроет отдельный запрос. В **X11** передаётся основной экран.
+Relaydo stores your settings and paired devices separately from the executable in `$XDG_DATA_HOME/relaydo` or, by default, `~/.local/share/relaydo`.
 
-При подключении с Ubuntu щёлкните по удалённому экрану для передачи ввода. Если локальная система перехватывает сочетание, используйте панель клавиш Relaydo. В этой версии Linux передаёт изображение в JPEG до Full HD без звука.
+## Desktop shortcut and tray
 
-В **Настройках** на Ubuntu показана доступность удалённого рабочего стола. Если в сеансе GNOME Wayland показ недоступен, проверьте компоненты системы. Для установки недостающих пакетов выполните
+Relaydo uses its own icon for the application window and system tray. To add a desktop shortcut, select **Settings → Desktop → Create desktop shortcut**. If Ubuntu prompts you, right-click the shortcut and choose **Allow Launching**. Recreate the shortcut after moving the executable.
+
+Launching Relaydo again from the shortcut or executable brings back the existing window for that profile. A separate profile started with `--data-dir` has its own window.
+
+| What you want to do | How to do it |
+| --- | --- |
+| Keep Relaydo running in the tray | Minimize or close the window. This is the default when the desktop provides a tray. |
+| Restore the window | Click the tray icon, select **Open Relaydo** from its menu, or launch the same profile again. |
+| Exit completely | Select **Quit** from the tray menu. |
+| Quit when closing the window | Turn off **Settings → Minimizing and closing → Send to tray on minimize or close**. |
+
+When the desktop has no system tray, the switch is unavailable. Minimizing works normally and closing the window quits Relaydo. If the tray disappears while Relaydo is hidden, the window reappears.
+
+## Updates
+
+- **From alpha.17** — quit the old copy, extract the current archive, then start the new executable with the same profile. Your existing pairings and settings carry over. Recreate the shortcut if the path changed.
+- **From alpha.18 onward** — Relaydo checks for updates at startup by default. To check manually, open **Settings → Relaydo updates → Check for updates**. Select **Download and restart** to install an available version. Relaydo verifies the package size and SHA-256 digest against the GitHub release metadata.
+
+You can turn off startup checks or change **Include prereleases** in the same section. Stable releases are available with prereleases turned off.
+
+## Remote Desktop
+
+### Connect from Ubuntu
+
+Open **Devices**, choose an online device under **My devices** and select **Overview → Remote desktop**. Choose **Request screen sharing** to watch, or request control to use the keyboard and mouse. Click the remote image to direct input to the other device. Use Relaydo’s on-screen keys for shortcuts that Ubuntu handles locally.
+
+You can connect to another device even when Ubuntu cannot share its own screen. If the buttons are missing, check that **Remote Desktop** is enabled under **Plugins** on both devices, restart Relaydo after any changes and wait for the connection to return.
+
+### Share your Ubuntu screen
+
+1. On the other device, open the Ubuntu computer’s **Overview** and request screen sharing or control.
+2. On Ubuntu, verify the requesting device’s name and code before approving. Close any private windows and remember that notifications may appear on the shared screen.
+3. On **Wayland**, select the monitor in the system dialog. For control, allow both keyboard and pointer access. Each viewer needs a separate system confirmation, even when Relaydo remembers your approval. On **X11**, Relaydo shares the primary monitor.
+4. To end sharing, select **Stop** on the host’s sharing indicator. To review or revoke permissions, open the requesting device’s card on Ubuntu and select **Access**.
+
+Linux sessions use JPEG up to Full HD without audio. Keyboard input follows the host’s active layout. When sending text to an X11 host, the characters must be available in that layout.
+
+### Check screen sharing availability
+
+Open **Settings → Remote Desktop** on Ubuntu. The status shows whether sharing and control are available and identifies missing components. If you see **view only**, the current session can share the screen but cannot accept keyboard and mouse input.
+
+For **GNOME Wayland**, install any missing desktop portal and media components.
 
 ```bash
 sudo apt install xdg-desktop-portal xdg-desktop-portal-gnome pipewire gstreamer1.0-pipewire gstreamer1.0-plugins-base
 ```
 
-Перезапустите Relaydo. Если системный диалог не появился после установки портала, выйдите из сеанса Ubuntu и войдите снова.
+Restart Relaydo after installing packages. If the system dialog still does not appear, sign out of Ubuntu and sign back in to restart the desktop session.
 
-## Ubuntu x86_64 · English
+For **X11**, check that you are in an X11 session. The following packages provide X11 capture, cursor, screen saver and input support.
 
-Extract the Linux x64 tarball to a permanent, writable folder and run `Relaydo`. Upgrade alpha.17 manually once. Future versions are checked at startup and installed when you choose **Settings → Download and restart**. Under **Settings → Desktop**, create a shortcut and choose **Allow Launching** in Ubuntu if prompted.
+```bash
+sudo apt install libx11-6 libxrandr2 libxfixes3 libxss1 libxtst6 libxkbcommon0 libx11-xcb1 libxcb-shm0
+```
 
-Open the Ubuntu device card on a paired device and request viewing or control. Approve the request in Relaydo. On Wayland, select the screen and grant system access for each session. For control, allow both keyboard and pointer. Click **Stop** on the host to end sharing. X11 shares the primary monitor. Linux hosts send JPEG video up to Full HD without audio.
+Restart Relaydo and check **Settings → Remote Desktop** again.
