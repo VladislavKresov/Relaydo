@@ -1,0 +1,50 @@
+name: Ubuntu prerelease
+on:
+  push:
+    tags: ['linux-*']
+
+permissions:
+  contents: read
+
+jobs:
+  ubuntu:
+    uses: ./.github/workflows/linux.yml
+
+  prerelease:
+    if: startsWith(github.ref, 'refs/tags/linux-') && contains(github.ref, '-alpha.')
+    needs: ubuntu
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x64
+          path: release
+      - name: Verify the tested package and release only the Ubuntu build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor HEAD origin/main
+          tag=$GITHUB_REF_NAME
+          v=${tag#linux-}
+          file="Relaydo-$v-linux-x64.tar.gz"
+          (cd release && sha256sum -c "$file.sha256")
+          gh release create "$tag" "release/$file" "release/$file.sha256" --verify-tag --draft --prerelease \
+            --title "Relaydo $v · Ubuntu x86_64" --notes-file docs/LINUX.md
+          api="repos/$GITHUB_REPOSITORY/releases"
+          draft=$(gh api "$api?per_page=100" | jq -e --arg tag "$tag" '.[] | select(.tag_name == $tag and .draft and .prerelease)')
+          jq -e '.assets | length == 2' <<< "$draft"
+          for name in "$file" "$file.sha256"; do
+            sha=$(sha256sum "release/$name" | cut -d' ' -f1)
+            jq -e --arg name "$name" --arg digest "sha256:$sha" \
+              '.assets[] | select(.name == $name and .state == "uploaded" and .digest == $digest) | .name' <<< "$draft"
+          done
+          id=$(jq -er .id <<< "$draft")
+          gh api -X PATCH "$api/$id" -F draft=false -F prerelease=true -f make_latest=false --jq .html_url
