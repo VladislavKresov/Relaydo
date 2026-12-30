@@ -13,6 +13,7 @@ open Relaydo
 open Relaydo.Core
 open Relaydo.Platform.Desktop
 open Relaydo.Platform.Desktop.Windows
+open Relaydo.Platform.Desktop.Linux
 
 module Program =
 
@@ -62,13 +63,15 @@ module Program =
         runtime.Access.Enable(Action<AccessInvitation>(RemoteDesktopHost.ask))
         if OperatingSystem.IsWindows() then
             runtime.RemoteDesktop |> Option.iter RemoteDesktopHost.attach
+        elif OperatingSystem.IsLinux() then
+            runtime.RemoteDesktop |> Option.iter RemoteDesktopHost.attachLinux
         let extensionLog = runtime.CreateLogger "Relaydo.Extensions"
         for file in rejected do
             Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(extensionLog, "Rejected extension manifest {File}", file)
         App.PendingLink <- pairingLink argv |> Option.toObj
         let processPath = Environment.ProcessPath |> Option.ofObj
         let mutable restartPath: string option = None
-#if WINDOWS_PORTABLE
+#if WINDOWS_PORTABLE || LINUX_PORTABLE
         use http = new HttpClient()
 #endif
         App.ConfigureDesktopWindow <- Action<_>(fun window -> PackageControls.attach window packages)
@@ -96,6 +99,21 @@ module Program =
                 close |> ignore
 #endif
                 )
+        elif OperatingSystem.IsLinux() then
+            App.ConfigureDesktopWindow <- Action<_>(fun window ->
+                PackageControls.attach window packages
+                runtime.RemoteDesktop |> Option.iter (fun service ->
+                    LinuxDesktop.addSharing window service
+                    window.Closed.Add(fun _ -> service.EndSharing(); service.EndViewing()))
+#if LINUX_PORTABLE
+                match processPath, Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>() with
+                | Some path, NonNull metadata ->
+                    LinuxDesktop.addShortcut window path dataDirectory
+                    let updater = LinuxUpdates(http, metadata.InformationalVersion)
+                    UpdateControls.attach window updater path runtime.Settings (fun () -> restartPath <- Some path; window.Close())
+                | _ -> ()
+#endif
+                )
         let code = buildAvaloniaApp().StartWithClassicDesktopLifetime(argv)
         // Close files of running transfers so they resume cleanly next time.
         runtime.ShutdownAsync().Wait(TimeSpan.FromSeconds 5.0) |> ignore
@@ -103,6 +121,8 @@ module Program =
 
     [<EntryPoint; STAThread>]
     let main argv =
+        if OperatingSystem.IsLinux() && not (RemoteDesktopHost.isWayland ()) then
+            X11Screen.InitializeThreads() |> ignore
         let code, restartPath =
             if OperatingSystem.IsWindows() && (pairingLink argv).IsNone then
                 let profile =

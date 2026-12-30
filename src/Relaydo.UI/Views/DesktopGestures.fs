@@ -34,7 +34,7 @@ module internal DesktopGestures =
         | k when k >= Key.OemOpenBrackets && k <= Key.OemQuotes -> 219 + int k - int Key.OemOpenBrackets
         | _ -> 0
 
-    let private keyboard (tools: StackPanel) phone (key: InputKind -> int -> unit) =
+    let private keyboard (tools: StackPanel) phone linuxHost (key: InputKind -> int -> unit) =
         let modifiers = ResizeArray<int*ToggleButton>()
         let chord (keys: int list) =
             let held = [for k,toggle in modifiers do if toggle.IsChecked.GetValueOrDefault() then yield k]
@@ -76,13 +76,15 @@ module internal DesktopGestures =
                             tr "Уведомления" "Notifications",112; tr "Настройки" "Settings",113] do
                 add system label [k]
         else
-            for label,k in ["Ctrl",162; "Alt",164; "Shift",160; "Win",91] do
+            let meta = if linuxHost then "Super" else "Win"
+            for label,k in ["Ctrl",162; "Alt",164; "Shift",160; meta,91] do
                 let t = ToggleButton(Content = label, Padding = Thickness(12.,6.), MinHeight = 42., MinWidth = 42., HorizontalContentAlignment = HorizontalAlignment.Center)
                 modifiers.Add(k,t)
                 system.Children.Add t
-            add system (tr "Пуск" "Start") [91]
-            for label,keys in ["Alt+Tab",[164;9]; "Win+D",[91;68]; "Win+E",[91;69]; "Alt+F4",[164;115]
-                               "Ctrl+Shift+Esc",[162;160;27]; "Ctrl+C",[162;67]; "Ctrl+V",[162;86]] do
+            add system (if linuxHost then tr "Обзор" "Overview" else tr "Пуск" "Start") [91]
+            let extra = if linuxHost then "Ctrl+Alt+T",[162;164;84] else "Ctrl+Shift+Esc",[162;160;27]
+            for label,keys in ["Alt+Tab",[164;9]; meta + "+D",[91;68]; meta + "+E",[91;69]; "Alt+F4",[164;115]
+                               extra; "Ctrl+C",[162;67]; "Ctrl+V",[162;86]] do
                 add system label keys
         let nav = line ()
         for label,k in ["Esc",27;"Tab",9;"←",37;"↑",38;"↓",40;"→",39;"⌫",8;"Enter",13;"Del",46;tr "Пробел" "Space",32] do
@@ -96,7 +98,7 @@ module internal DesktopGestures =
             for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" do add fn (string c) [int c]
 
     let attach (service: RemoteDesktopService) (surface: Border) (viewport: DesktopViewport) (layout: unit -> unit)
-               (tools: StackPanel) (leave: Button) (hint: TextBlock) phone (controller: DesktopController option) =
+               (tools: StackPanel) (leave: Button) (hint: TextBlock) phone linuxHost (controller: DesktopController option) =
         let send kind value (x,y) =
             controller |> Option.iter (fun c -> c.Send { Kind = kind; Value = value; X = x; Y = y })
         let key kind value = send kind value (0us,0us)
@@ -122,7 +124,8 @@ module internal DesktopGestures =
         let mutable previous = Point()
         let mutable capture: IDisposable option = None
         let mutable active = true
-        let showFocus = controller.IsSome && OperatingSystem.IsWindows()
+        let linuxClient = OperatingSystem.IsLinux() && not (OperatingSystem.IsAndroid())
+        let showFocus = controller.IsSome && (OperatingSystem.IsWindows() || linuxClient)
         let localHint () =
             if showFocus && active then hint.Text <- tr "Ввод на этом ПК · нажмите на экран для управления" "Local input · click the screen to control"
         localHint ()
@@ -156,6 +159,8 @@ module internal DesktopGestures =
                         capture <- Some(bind.Invoke(hwnd,Action<int,bool>(sendKey)))
                         hint.Text <- tr "Ввод на хосте · Ctrl + Alt + F12 для возврата" "Remote input · Ctrl + Alt + F12 to release"
                     with _ -> hint.Text <- tr "Сочетания доступны на панели клавиш" "Use the keyboard panel for system shortcuts"
+                | _ when linuxClient ->
+                    hint.Text <- tr "Ввод на хосте · системные сочетания на панели клавиш" "Remote input · use the keyboard panel for system shortcuts"
                 | _ -> ()
         surface.Focusable <- true
         surface.GotFocus.Add(fun _ -> focus ())
@@ -163,7 +168,7 @@ module internal DesktopGestures =
         surface.PointerCaptureLost.Add(fun e ->
             if points.ContainsKey e.Pointer.Id || mouseDown || panning then reset ())
         if controller.IsSome then
-            keyboard tools phone key
+            keyboard tools phone linuxHost key
             tools.IsVisible <- phone && surface.Bounds.Height > 550.
             let route down (e: KeyEventArgs) =
                 let code = vk e.Key

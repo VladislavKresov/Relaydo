@@ -785,3 +785,51 @@ let ``only negotiated frame requests can use the extended window`` () =
         do! last.WaitAsync(timeout)
         w.Advance()
     }
+
+[<Fact>]
+let ``portal shares keep selected screens and revocation independent at identical quality`` () =
+    task {
+        use home = new TestDirectory()
+        use firstDir = new TestDirectory()
+        use secondDir = new TestDirectory()
+        use host = new TestNode(home.Path, "Host")
+        use a = new TestNode(firstDir.Path, "A")
+        use b = new TestNode(secondDir.Path, "B")
+        let service = RemoteDesktopService(host.Node)
+        let mutable revoked = false
+        let mutable fallback = 0
+        let approve (share: ScreenShare) =
+            let first = share.DeviceId = a.Id
+            let capture profile = [| (if first then 11uy else 22uy); profile |]
+            let check () = if first && revoked then invalidOp "portal closed"
+            share.SetPrivateCapture(Func<byte,byte[]>(capture), Action(check))
+            Assert.True(share.Approve())
+        service.RequirePrivateCapture()
+        service.EnableSharing(approve, fun () -> fallback <- fallback + 1; [|0uy|])
+        service.EnableInvitations(approve)
+        do! host.StartAsync()
+        do! a.StartAsync()
+        do! b.StartAsync()
+        let! _ = pairByCode host a
+        let! _ = pairByCode host b
+        let idA = Guid.NewGuid().ToByteArray()
+        let idB = Guid.NewGuid().ToByteArray()
+        let start (viewer: TestNode) id = viewer.Node.CallAsync(host.Id,"desktop.v3.view",Array.append id [|1uy|])
+        let frame (viewer: TestNode) id n =
+            viewer.Node.CallAsync(host.Id,"desktop.v2.frame", Array.append id [|n;0uy;0uy;0uy;1uy;1uy|])
+        let! _ = start a idA
+        let! _ = start b idB
+        let! one = frame a idA 0uy
+        let! two = frame b idB 0uy
+        Assert.Equal<byte>([|0uy;11uy;1uy|], one)
+        Assert.Equal<byte>([|0uy;22uy;1uy|], two)
+        let legacy = Array.concat [idB; Guid.NewGuid().ToByteArray(); [|1uy|]]
+        let! snapshot = b.Node.CallAsync(host.Id,"desktop.v1.next",legacy)
+        Assert.Equal<byte>([|22uy;2uy|], snapshot)
+        revoked <- true
+        let! _ = Assert.ThrowsAsync<RpcException>(fun () -> frame a idA 1uy :> Task)
+        let! stillLive = frame b idB 1uy
+        Assert.Equal<byte>([|0uy;22uy;1uy|], stillLive)
+        Assert.Equal(0,fallback)
+        do! service.StopAsync()
+    }

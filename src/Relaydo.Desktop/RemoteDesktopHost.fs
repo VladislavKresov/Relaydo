@@ -1,6 +1,7 @@
 namespace Relaydo.Desktop
 
 open System
+open System.Threading.Tasks
 open Avalonia
 open Avalonia.Controls
 open Avalonia.Controls.ApplicationLifetimes
@@ -10,10 +11,17 @@ open Avalonia.Threading
 open Relaydo
 open Relaydo.Core
 open Relaydo.Platform.Desktop.Windows
+open Relaydo.Platform.Desktop.Linux
 open Relaydo.ViewModels
 
 module RemoteDesktopHost =
     open DesktopStyle
+    type private Backend = Windows | X11 | Wayland
+
+    let isWayland () =
+        String.Equals(Environment.GetEnvironmentVariable "XDG_SESSION_TYPE", "wayland", StringComparison.OrdinalIgnoreCase)
+        || not (String.IsNullOrEmpty(Environment.GetEnvironmentVariable "WAYLAND_DISPLAY"))
+
     let private slots = Collections.Generic.HashSet<int>()
 
     let private windowFor title =
@@ -83,7 +91,31 @@ module RemoteDesktopHost =
                     } |> ignore
                 with _ -> invite.Reject())
 
-    let private show (service: RemoteDesktopService) (share: ScreenShare) =
+    let private selectScreen (share: ScreenShare) =
+        task {
+            let! portal = WaylandDesktop.StartAsync(share.Control, share.Ended)
+            try
+                if portal.Closed.IsCompleted || share.Ended.IsCompleted then
+                    (portal :> IDisposable).Dispose()
+                    return false
+                else
+                    share.SetPrivateCapture(
+                        Func<byte,byte[]>(function
+                            | 1uy -> portal.CaptureFullHD()
+                            | 3uy -> portal.CaptureEconomy()
+                            | _ -> portal.Capture()),
+                        Action(portal.CheckDesktop))
+                    task {
+                        let! _ = Task.WhenAny(portal.Closed, share.Ended)
+                        share.Stop()
+                    } |> ignore
+                    return if share.Control then share.ApproveControl(portal) else share.Approve()
+            with ex ->
+                (portal :> IDisposable).Dispose()
+                return raise ex
+        }
+
+    let private show backend (service: RemoteDesktopService) (share: ScreenShare) =
         let window = windowFor (Locale.Text("Показ экрана","Screen sharing"))
         let mutable pause = None
         let resume () =
@@ -114,13 +146,16 @@ module RemoteDesktopHost =
                 stop.MinHeight <- 38.
                 stop.Background <- Brushes.White
                 stop.Foreground <- Brushes.Black
-                translate mode (fun () ->
+                let mutable selecting = backend = Wayland
+                let updateMode () =
                     let state =
-                        if share.Control then Locale.Text("Удалённое управление","Remote control active")
+                        if selecting then Locale.Text("Выберите экран в Ubuntu","Choose a screen in Ubuntu")
+                        elif share.Control then Locale.Text("Удалённое управление","Remote control active")
                         else Locale.Text("Идёт показ экрана","Sharing your screen")
                     let audio = if share.Audio then Locale.Text(" + звук"," + audio") else ""
                     mode.Text <- "●  " + state + audio
-                    window.Title <- "Relaydo · " + state)
+                    window.Title <- "Relaydo · " + state
+                translate mode updateMode
                 stop.Click.Add(fun _ -> close ())
                 strip.Children.Add labels
                 Grid.SetColumn(stop, 1)
@@ -137,9 +172,40 @@ module RemoteDesktopHost =
                     let rows = max 1 (int (float area.Height / (108. * screen.Scaling)))
                     window.Position <- PixelPoint(area.Right - int (float (slot / rows + 1) * 430. * screen.Scaling),
                                                   area.Y + 8 + int (float (slot % rows) * 108. * screen.Scaling))
-                let approved = if share.Control then share.ApproveControl(new DesktopInputSink()) else share.Approve()
-                resume ()
-                if not approved then close ()
+                task {
+                    try
+                        if backend = Wayland then
+                            // Keep the portal above Relaydo. A remote controller must not
+                            // be able to answer system prompts for another viewer.
+                            if pause.IsNone then pause <- Some(service.PauseInput())
+                            window.Topmost <- false
+                            let! accepted = selectScreen share
+                            if not accepted || share.Ended.IsCompleted then close ()
+                            else
+                                window.Topmost <- true
+                                selecting <- false
+                                updateMode ()
+                        else
+                            let approved =
+                                if not share.Control then share.Approve()
+                                elif backend = X11 then share.ApproveControl(new X11InputSink())
+                                else share.ApproveControl(new DesktopInputSink())
+                            if not approved then close ()
+                    with _ ->
+                        close ()
+                        match (Application.Current |> nonNull).ApplicationLifetime with
+                        | :? IClassicDesktopStyleApplicationLifetime as lifetime ->
+                            match lifetime.MainWindow |> Option.ofObj |> Option.map _.DataContext with
+                            | Some (:? MainViewModel as vm) ->
+                                vm.StatusMessage <-
+                                    if backend = Wayland then
+                                        Locale.Text("Показ экрана не начался. Проверьте разрешение в системном диалоге и доступность PipeWire.",
+                                                    "Screen sharing did not start. Check the system prompt and PipeWire availability.")
+                                    else Locale.Text("Не удалось начать показ экрана.", "Unable to start screen sharing.")
+                            | _ -> ()
+                        | _ -> ()
+                    resume ()
+                } |> ignore
         if not share.Ended.IsCompleted then
             try
                 if share.AutoApproved then beginShare false
@@ -147,6 +213,7 @@ module RemoteDesktopHost =
                     pause <- Some(service.PauseInput())
                     let title () =
                         if share.Control then Locale.Text("Разрешить управление ПК?","Allow remote control of this PC?")
+                        elif backend = Wayland then Locale.Text("Показать экран?", "Share your screen?")
                         else Locale.Text("Показать основной экран?","Share your main screen?")
                     let detail () =
                         let route =
@@ -156,6 +223,9 @@ module RemoteDesktopHost =
                             if share.Control then
                                 Locale.Text("Пользователь увидит весь экран, сможет управлять мышью и клавиатурой, открывать приложения и менять файлы.",
                                             "This user can see the entire screen, use your mouse and keyboard, open apps and change files.")
+                            elif backend = Wayland then
+                                Locale.Text("Будут видны окна и уведомления на выбранном экране. Управление недоступно.",
+                                            "Windows and notifications on the selected screen will be visible. Remote control is disabled.")
                             else
                                 Locale.Text("Будут видны окна и уведомления на основном мониторе. Управление недоступно.",
                                             "Windows and notifications on the main monitor will be visible. Remote control is disabled.")
@@ -167,7 +237,12 @@ module RemoteDesktopHost =
                                 Locale.Text("\n\nРазрешение сохранится. Без отметки ниже каждый сеанс нужно подтверждать.",
                                             "\n\nThis permission will be saved. Unless you check the box below, each session requires approval.")
                             else ""
-                        route + warning + audio + grant
+                        let system =
+                            if backend = Wayland then
+                                Locale.Text("\n\nЗатем выберите экран в системном диалоге. Подтверждение Ubuntu требуется и при постоянном разрешении в Relaydo.",
+                                            "\n\nChoose a screen in the system dialog. Ubuntu still requires confirmation if you always allow access in Relaydo.")
+                            else ""
+                        route + warning + audio + grant + system
                     consent window title share.Name share.DeviceId detail true (button "Разрешить" "Allow") close beginShare
                 task {
                     do! share.Ended
@@ -177,16 +252,18 @@ module RemoteDesktopHost =
                 resume ()
                 close ()
 
+    let private prompt backend service (share: ScreenShare) =
+        Dispatcher.UIThread.Post(fun () ->
+            try
+                match (Application.Current |> nonNull).ApplicationLifetime with
+                | :? IClassicDesktopStyleApplicationLifetime as lifetime when not (isNull lifetime.MainWindow) ->
+                    show backend service share
+                | _ -> share.Stop()
+            with _ -> share.Stop())
+
     let attach (service: RemoteDesktopService) =
+        let prompt = prompt Windows service
         service.CaptureShortcuts <- Func<nativeint, Action<int,bool>, IDisposable>(fun hwnd send -> new ViewerShortcuts(hwnd,send))
-        let prompt (share: ScreenShare) =
-            Dispatcher.UIThread.Post(fun () ->
-                try
-                    match (Application.Current |> nonNull).ApplicationLifetime with
-                    | :? IClassicDesktopStyleApplicationLifetime as lifetime when not (isNull lifetime.MainWindow) ->
-                        show service share
-                    | _ -> share.Stop()
-                with _ -> share.Stop())
         service.SetAudioCapture(fun () -> new WindowsAudio(true))
         service.SetAudioPlayer(fun () -> new WindowsAudio(false))
         service.SetEconomy(Func<IDesktopEncoder>(WindowsVideo.Economy), Func<byte[]>(PrimaryScreen.CaptureEconomy))
@@ -196,3 +273,19 @@ module RemoteDesktopHost =
         service.SetDecoder(Func<int,int,IDesktopDecoder>(fun w h -> WindowsVideo.Decoder(w,h)))
         service.EnableControl(prompt, PrimaryScreen.Capture)
         service.EnableInvitations(prompt)
+
+    let attachLinux (service: RemoteDesktopService) =
+        let enable backend canControl capture =
+            let invite = prompt backend service
+            if canControl then service.EnableControl(invite, capture)
+            else service.EnableSharing(invite, capture)
+            service.EnableInvitations(invite)
+        // Never fall back to reading the XWayland root window under Wayland.
+        if isWayland () then
+            if WaylandDesktop.IsAvailable then
+                service.RequirePrivateCapture()
+                enable Wayland WaylandDesktop.CanControl (fun () -> invalidOp "Экран не выбран")
+        elif X11Screen.IsAvailable then
+            service.SetJpegProfiles(Func<byte[]>(X11Screen.CaptureFullHD), Func<byte[]>(X11Screen.CaptureEconomy))
+            service.SetCaptureGuard(Action(X11Screen.CheckDesktop))
+            enable X11 X11Screen.CanControl X11Screen.Capture

@@ -14,6 +14,7 @@
 
   <PropertyGroup Condition="'$(RelaydoPortable)' == 'true'">
     <DefineConstants Condition="'$(RuntimeIdentifier)' == 'win-x64'">$(DefineConstants);WINDOWS_PORTABLE</DefineConstants>
+    <DefineConstants Condition="'$(RuntimeIdentifier)' == 'linux-x64'">$(DefineConstants);LINUX_PORTABLE</DefineConstants>
     <PublishSelfContained>true</PublishSelfContained>
     <PublishTrimmed>true</PublishTrimmed>
     <PublishSingleFile>true</PublishSingleFile>
@@ -38,6 +39,7 @@
     <Compile Include="UpdateControls.fs" />
     <Compile Include="WindowsDesktop.fs" />
     <Compile Include="RemoteDesktopHost.fs" />
+    <Compile Include="LinuxDesktop.fs" />
     <Compile Include="PackageControls.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>

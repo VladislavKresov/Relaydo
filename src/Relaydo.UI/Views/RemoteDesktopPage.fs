@@ -217,7 +217,7 @@ module internal RemoteDesktopPage =
                         media.IsVisible <- quality.IsVisible || sound.IsVisible
                         actions.IsVisible <- true
                         keyboard.IsVisible <- controller.IsSome
-                        input <- Some (DesktopGestures.attach service surface viewport layout tools leave hint phone controller)
+                        input <- Some (DesktopGestures.attach service surface viewport layout tools leave hint phone (peer.DeviceOs = "Linux") controller)
                     previous |> Option.iter _.Dispose()
                     notice.IsVisible <- false
                     if previous.IsNone then leave.Content <- tr "Завершить" "End session"
