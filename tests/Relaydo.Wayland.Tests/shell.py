@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 
+from Xlib import X, display as xdisplay
 from portal import Gio, GLib, V, process
 
 WATCHER = "org.kde.StatusNotifierWatcher"
@@ -86,8 +87,19 @@ def shell(home, executable):
             wait_for("one visible window and registered tray item", lambda: service and len(windows()) == 1, 35)
             window, = windows()
             assert "Relaydo" in command("xprop", "-id", window, "WM_CLASS"), "WM_CLASS missing"
-            prop = command("xprop", "-id", window, "_NET_WM_ICON")
-            assert "not found" not in prop and len(prop) > 160, "Window icon missing"
+            # xprop may suppress large icons when stdout is not a terminal.
+            display = xdisplay.Display()
+            try:
+                native = display.create_resource_object("window", int(window))
+                prop = native.get_full_property(display.intern_atom("_NET_WM_ICON"), X.AnyPropertyType)
+                assert prop and prop.format == 32, "No _NET_WM_ICON on the mapped window"
+                width, height = prop.value[:2]
+                pixels = prop.value[2:2 + width * height]
+                assert width > 0 and height > 0 and len(pixels) == width * height
+                assert len(set(pixels)) > 2 and max(pixels) >= (1 << 24), "Empty window icon"
+                print(f"PASS _NET_WM_ICON {width}x{height}", flush=True)
+            finally:
+                display.close()
             data = home / "data"
             for launcher in [shortcut, data / "applications/Relaydo.desktop"]:
                 command("desktop-file-validate", launcher)

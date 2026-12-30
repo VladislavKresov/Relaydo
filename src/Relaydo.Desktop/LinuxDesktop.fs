@@ -112,12 +112,13 @@ module internal LinuxDesktop =
                 use icon = AssetLoader.Open(Uri "avares://Relaydo.UI/Assets/Icon.png")
                 LinuxShortcut.EnsureRegistered(path, icon)
             with
-            | :? IOException | :? UnauthorizedAccessException -> () // Portable installation with a read-only home.
+            | :? IOException | :? UnauthorizedAccessException | :? ArgumentException | :? InvalidDataException ->
+                () // Shell integration is optional, including on a read-only home.
         let body = StackPanel(Spacing = 10.)
         body.Children.Add(heading "Рабочий стол" "Desktop")
         let create = button "Создать ярлык на рабочем столе" "Create desktop shortcut"
-        let hint = label "Ярлык откроет Relaydo из текущей папки. Если переместите приложение, создайте ярлык заново."
-                         "The shortcut opens Relaydo from this folder. Create it again if you move the app."
+        let hint = label "Ярлык и пункт меню будут открывать Relaydo из текущей папки. После перемещения программы создайте ярлык заново."
+                         "The shortcut and menu entry open Relaydo from this folder. Recreate the shortcut if you move the app."
         hint.Classes.Add "muted"
         let status = TextBlock(TextWrapping = Avalonia.Media.TextWrapping.Wrap, IsVisible = false)
         let mutable message = fun () -> ""
