@@ -8,7 +8,9 @@ Relaydo connects trusted devices so you can send messages, files, and clipboard 
 
 Download the portable Windows x64 ZIP from [GitHub Releases](https://github.com/VladislavKresov/Relaydo/releases). Extract it and run `Relaydo.exe`. To install a newer version, open **Settings**, select **Check for updates** and confirm the download.
 
-The macOS, Linux, Android, and iOS targets are in development.
+For **Ubuntu x86_64**, extract the `linux-x64.tar.gz` from [GitHub Releases](https://github.com/VladislavKresov/Relaydo/releases) to a writable folder and run `Relaydo`. Desktop shortcuts and updates are available in **Settings**. See [Ubuntu setup and Remote Desktop](docs/LINUX.md) for Wayland and X11.
+
+The macOS, Android, and iOS targets are in development.
 
 ## Finding your way around
 
