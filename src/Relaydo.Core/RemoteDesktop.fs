@@ -131,6 +131,13 @@ type internal FrameWindow() =
     let mutable due = 0L
     let mutable encoder: IDesktopEncoder option = None
     let mutable fallback = false
+    let mutable profile = 0uy
+
+    member this.Select(value) =
+        if value <> profile then
+            this.Close()
+            profile <- value
+            fallback <- false
 
     member this.Enter(index, ended: Task) =
         task {
@@ -165,7 +172,7 @@ type internal FrameWindow() =
             let now = Stopwatch.GetTimestamp()
             let left = due - now
             if left > 0L then do! Task.Delay(TimeSpan.FromSeconds(float left / float Stopwatch.Frequency))
-            due <- max due now + Stopwatch.Frequency / 60L
+            due <- max due now + Stopwatch.Frequency / (if fallback then 20L elif profile = 3uy then 30L else 60L)
         }
 
     member _.Close() =
@@ -196,12 +203,29 @@ type internal FrameWindow() =
 
 /// A one-time invitation on the host. The UI keeps its indicator open until Ended.
 [<Sealed>]
-type ScreenShare internal (context: RpcContext, id: Guid, control: bool, fullHD: bool) =
+type ScreenShare internal (context: RpcContext, id: Guid, control: bool, fullHD: bool, audio: bool, autoApproved: bool, remember: unit -> bool) =
     let decision = TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
     let ended = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
     let mutable lastRequest = Environment.TickCount64
     let inputLock = obj()
     let mutable input: IDesktopInput option = None
+    let mutable sound: DesktopAudio option = None
+    let mutable reading = 0
+    member _.Audio = audio
+    member _.AutoApproved = autoApproved
+    member _.Remember() = not ended.Task.IsCompleted && remember()
+    member internal _.ReadAudio(factory, token) =
+        task {
+            if Interlocked.CompareExchange(&reading,1,0) <> 0 then invalidOp "Запрос звука уже выполняется"
+            try
+                let source =
+                    lock inputLock (fun () ->
+                        if ended.Task.IsCompleted || not audio then invalidOp "Звук не разрешён"
+                        if sound.IsNone then sound <- Some(new DesktopAudio(factory, true))
+                        sound.Value)
+                return! source.Next(token)
+            finally Volatile.Write(&reading,0)
+        }
     member val internal Window = FrameWindow()
     member _.Control = control
     member _.FullHD = fullHD
@@ -234,16 +258,19 @@ type ScreenShare internal (context: RpcContext, id: Guid, control: bool, fullHD:
         ended.TrySetResult() |> ignore
         decision.TrySetResult false |> ignore
         lock inputLock (fun () ->
+            sound |> Option.iter (fun device -> (device :> IDisposable).Dispose())
+            sound <- None
             input |> Option.iter _.Dispose()
             input <- None)
     member internal _.Session = context.Session
     member internal _.Pairing = context.Peer.PairedAt
     member internal _.Id = id
+    member _.Decided = decision.Task :> Task
     member internal _.Decision = decision.Task
     member internal _.Touch() = Volatile.Write(&lastRequest, Environment.TickCount64)
     member internal _.IdleMs = Environment.TickCount64 - Volatile.Read(&lastRequest)
 
-/// One host invitation at a time. Each frame and input batch belongs
+/// One controller and independent viewers. Each frame and input batch belongs
 /// to an exact live session, invitation and random request, including after reconnects.
 [<Sealed>]
 type RemoteDesktopService(node: Node) =
@@ -259,7 +286,13 @@ type RemoteDesktopService(node: Node) =
     let mutable decoder: Func<int,int,IDesktopDecoder> option = None
     let maxFrame = 512 * 1024
     let gate = obj()
-    let mutable current: ScreenShare option = None
+    let shares = ResizeArray<ScreenShare>()
+    let audioMethod = "desktop.v3.audio"
+    let mutable record: Func<IDesktopAudio> option = None
+    let mutable play: Func<IDesktopAudio> option = None
+    let mutable economy: (Func<IDesktopEncoder> * Func<byte[]>) option = None
+    let mutable paused = 0
+    let subscribers () = lock gate (fun () -> shares.ToArray())
     let mutable stopped = false
     let mutable hosting = false
     let mutable viewer: CancellationTokenSource option = None
@@ -274,7 +307,12 @@ type RemoteDesktopService(node: Node) =
             obj.ReferenceEquals(session, share.Session) && not session.IsClosed &&
             not peer.RevokedByPeer && peer.PairedAt = share.Pairing &&
             Permission.has Permission.RemoteView peer.Permissions &&
-            (not share.Control || Permission.has Permission.RemoteControl peer.Permissions)
+            (not share.Control || Permission.has Permission.RemoteControl peer.Permissions) &&
+            (not share.Audio || Permission.has Permission.RemoteAudio peer.Permissions) &&
+            (not share.AutoApproved ||
+                (Permission.has Permission.AlwaysView peer.Permissions &&
+                 (not share.Control || Permission.has Permission.AlwaysControl peer.Permissions) &&
+                 (not share.Audio || Permission.has Permission.AlwaysAudio peer.Permissions)))
         | _ -> false
 
     let check (share: ScreenShare) =
@@ -298,21 +336,43 @@ type RemoteDesktopService(node: Node) =
                     try share.Window.Close()
                     finally captureSlot.Release() |> ignore
                 } |> ignore
-                lock gate (fun () ->
-                    if current |> Option.exists (fun s -> obj.ReferenceEquals(s, share)) then current <- None)
+                lock gate (fun () -> shares.Remove share |> ignore)
         }
 
     let start control (prompt: ScreenShare -> unit) (ctx: RpcContext) (payload: byte[]) =
         task {
             // Legacy viewers always send just a GUID and must never receive larger frames.
-            let fullHD = high.IsSome && payload.Length = 17 && payload[16] = 1uy
-            if not fullHD && payload.Length <> 16 then invalidOp "Неверный запрос просмотра"
-            let share = ScreenShare(ctx, Guid(payload.AsSpan(0,16)), control, fullHD)
+            let flags = if payload.Length = 17 then payload[16] else 0uy
+            let fullHD = flags &&& 1uy <> 0uy
+            let audio = flags &&& 2uy <> 0uy
+            if (payload.Length <> 16 && (payload.Length <> 17 || flags < 1uy || flags > 3uy)) ||
+               (fullHD && high.IsNone) || (audio && record.IsNone) then invalidOp "Неверный запрос просмотра"
+            let required =
+                Permission.RemoteView |||
+                (if control then Permission.RemoteControl else Permission.None) |||
+                (if audio then Permission.RemoteAudio else Permission.None)
+            let trust = Permission.remember required
+            let auto = Permission.has trust ctx.Peer.Permissions
+            let remember () =
+                try
+                    match node.TryGetSession ctx.Peer.DeviceId with
+                    | Some session when obj.ReferenceEquals(session,ctx.Session) && not session.IsClosed ->
+                        node.Peers.Update(ctx.Peer.DeviceId, fun peer ->
+                            if peer.PairedAt <> ctx.Peer.PairedAt || peer.RevokedByPeer ||
+                               not (Permission.has required peer.Permissions) then invalidOp "Доступ изменился"
+                            { peer with Permissions = peer.Permissions ||| trust }) |> Option.isSome
+                    | _ -> false
+                with _ -> false
+            let share = ScreenShare(ctx, Guid(payload.AsSpan(0,16)), control, fullHD, audio, auto, remember)
+            if audio && not (Permission.has Permission.RemoteAudio ctx.Peer.Permissions) then
+                invalidOp "Нет права на системный звук. Запросите доступ или отключите звук перед подключением."
             check share
             lock gate (fun () ->
-                if stopped || current |> Option.exists (fun old -> not old.Ended.IsCompleted) then
-                    invalidOp "На устройстве уже открыт сеанс просмотра"
-                current <- Some share)
+                let live = shares |> Seq.filter (fun s -> not s.Ended.IsCompleted) |> Seq.toArray
+                if stopped || live.Length >= 8 || live |> Array.exists (fun s -> s.DeviceId = share.DeviceId) then
+                    invalidOp "Достигнут лимит сеансов или устройство уже подключено"
+                if control && live |> Array.exists _.Control then invalidOp "Другой пользователь уже управляет устройством"
+                shares.Add share)
             try
                 monitor share |> ignore
                 prompt share
@@ -328,7 +388,7 @@ type RemoteDesktopService(node: Node) =
 
     let find (ctx: RpcContext) id =
         lock gate (fun () ->
-            current |> Option.filter (fun share ->
+            shares |> Seq.tryFind (fun share ->
                 share.Id = id && obj.ReferenceEquals(share.Session, ctx.Session)))
 
     let stop (ctx: RpcContext) (payload: byte[]) =
@@ -348,16 +408,27 @@ type RemoteDesktopService(node: Node) =
         let share = active ctx payload
         if not share.Control then invalidOp "Сеанс только для просмотра"
         try
-            share.Apply(events, fun () -> check share)
+            if Volatile.Read(&paused) = 0 then share.Apply(events, fun () -> check share)
             Task.FromResult Array.empty<byte>
         with ex ->
             share.Stop()
             raise ex
 
+    let audioStream factory (ctx: RpcContext) (payload: byte[]) =
+        task {
+            if payload.Length <> 16 then invalidOp "Неверный запрос звука"
+            let share = active ctx payload
+            let! bytes = share.ReadAudio(factory,ctx.CancellationToken)
+            check share
+            return bytes
+        }
+
     let stream capture ctx (payload: byte[]) =
         task {
-            if payload.Length <> 21 || payload[20] > 1uy then invalidOp "Неверный запрос кадра"
+            if (payload.Length <> 21 && payload.Length <> 22) || payload[20] > 1uy then invalidOp "Неверный запрос кадра"
             let share = active ctx payload
+            let profile = if payload.Length = 22 then payload[21] elif share.FullHD then 1uy else 2uy
+            if profile < 1uy || profile > 3uy || (profile = 1uy && not share.FullHD) then invalidOp "Недоступное качество"
             let window = share.Window
             let index = BinaryPrimitives.ReadInt32LittleEndian(ReadOnlySpan<byte>(payload, 16, 4))
             do! window.Enter(index, share.Ended)
@@ -368,9 +439,10 @@ type RemoteDesktopService(node: Node) =
                     try
                         check share
                         share.Touch()
+                        window.Select(profile)
                         let factory, jpeg =
-                            match high with
-                            | Some (f, snapshot) when share.FullHD -> Some f, snapshot.Invoke
+                            match (if profile = 1uy then high elif profile = 3uy then economy else None) with
+                            | Some (f, snapshot) -> Some f, snapshot.Invoke
                             | _ -> encoder, capture
                         let data = window.Capture(payload[20] = 1uy, factory, jpeg)
                         if data.Length < 2 || data.Length > maxFrame + 5 then invalidOp "Неверный размер кадра"
@@ -393,11 +465,11 @@ type RemoteDesktopService(node: Node) =
                 |> Option.filter (fun s -> s.Decision.IsCompletedSuccessfully && s.Decision.Result)
                 |> Option.defaultWith (fun () -> invalidOp "Демонстрация завершена на устройстве")
             check share
-            if not (captureSlot.Wait 0) then invalidOp "Предыдущий кадр ещё не готов"
+            let wait = 125L - share.IdleMs
+            if wait > 0L then do! Task.Delay(int wait, ctx.CancellationToken)
+            do! captureSlot.WaitAsync(ctx.CancellationToken)
             try
                 try
-                    let wait = 125L - share.IdleMs
-                    if wait > 0L then do! Task.Delay(int wait, ctx.CancellationToken)
                     check share
                     share.Touch()
                     let bytes = capture ()
@@ -451,11 +523,42 @@ type RemoteDesktopService(node: Node) =
 
     let revocations =
         node.Peers.Changed.Subscribe(fun () ->
-            match lock gate (fun () -> current) with
-            | Some share when not (allowed share) -> share.Stop()
-            | _ -> ())
+            for share in subscribers() do
+                if not (allowed share) then share.Stop())
+
+    let listen (session: Session) (id: Guid) (options: DesktopOptions) (ct: CancellationToken) =
+        task {
+            try
+                use speaker = new DesktopAudio(play.Value, false)
+                while not ct.IsCancellationRequested do
+                    let! bytes = session.CallAsync(audioMethod, id.ToByteArray(), TimeSpan.FromSeconds 5., ct)
+                    if not options.Muted && not ct.IsCancellationRequested then speaker.Play bytes
+            with _ -> if not ct.IsCancellationRequested then options.FailAudio()
+        }
 
     do node.RegisterChannel(Channels.Frames, onFrame)
+
+    member _.UnderControl =
+        subscribers() |> Array.exists (fun s -> s.Control && not s.Ended.IsCompleted && s.Decision.IsCompletedSuccessfully && s.Decision.Result)
+    member _.PauseInput() =
+        Interlocked.Increment(&paused) |> ignore
+        { new IDisposable with member _.Dispose() = Interlocked.Decrement(&paused) |> ignore }
+
+    member _.SetAudioPlayer(factory) = play <- Some factory
+    member _.SetAudioCapture(factory) =
+        record <- Some factory
+        node.RegisterRpc(audioMethod, Permission.RemoteView ||| Permission.RemoteAudio, audioStream factory)
+        node.AddCapability "desktop-audio/1"
+    member _.CanHostAudio = record.IsSome
+    member _.CanListen(deviceId) =
+        play.IsSome && (node.TryGetSession deviceId |> Option.bind _.PeerInfo
+        |> Option.exists (fun info -> List.contains "desktop-audio/1" info.Capabilities))
+    member _.SetEconomy(factory, jpeg) =
+        economy <- Some(factory, jpeg)
+        node.AddCapability "desktop-adaptive/1"
+    member _.Adaptive(deviceId) =
+        node.TryGetSession deviceId |> Option.bind _.PeerInfo
+        |> Option.exists (fun info -> List.contains "desktop-adaptive/1" info.Capabilities)
 
     member _.CanShare = hosting
     member _.CanHostControl = controls
@@ -497,12 +600,12 @@ type RemoteDesktopService(node: Node) =
         node.AddCapability "desktop-control/2"
         controls <- true
 
-    member _.EndSharing() = lock gate (fun () -> current |> Option.iter _.Stop())
+    member _.EndSharing() = for share in subscribers() do share.Stop()
 
     member _.EndViewing() =
         lock gate (fun () -> viewer |> Option.iter (fun c -> c.Cancel()))
 
-    member private this.Watch(deviceId, modern, fullHD, control, ready: DesktopController -> unit, display: DesktopFrame -> Task, cancellation: CancellationToken) =
+    member private this.Watch(deviceId, modern, options: DesktopOptions, control, ready: DesktopController -> unit, display: DesktopFrame -> Task, cancellation: CancellationToken) =
         task {
             use linked = CancellationTokenSource.CreateLinkedTokenSource(cancellation, shutdown.Token)
             let ct = linked.Token
@@ -525,13 +628,19 @@ type RemoteDesktopService(node: Node) =
             try
                 try
                     let methodName = if control then controlMethod else startMethod
-                    let large = modern && fullHD && this.CanFullHD deviceId
-                    let invitation = if large then Array.append (id.ToByteArray()) [|1uy|] else id.ToByteArray()
+                    let adaptive = modern && this.Adaptive deviceId
+                    let large = modern && (adaptive || options.Quality = DesktopQuality.FullHD || options.Quality = DesktopQuality.Auto) && this.CanFullHD deviceId
+                    if options.Audio && not (this.CanListen deviceId) then invalidOp "Звук недоступен"
+                    let flags = (if large then 1uy else 0uy) ||| (if options.Audio then 2uy else 0uy)
+                    let invitation = if flags > 0uy then Array.append (id.ToByteArray()) [|flags|] else id.ToByteArray()
                     let! _ = session.CallAsync(methodName, invitation, TimeSpan.FromSeconds 35., ct)
+                    if options.Audio then listen session id options ct |> ignore
                     if control then ready (DesktopController(session, id, linked))
                     let streaming =
                         modern && (session.PeerInfo |> Option.exists (fun info -> List.contains "desktop-stream/2" info.Capabilities))
                     if streaming then
+                        let policy = QualityPolicy()
+                        let elapsed = Stopwatch.StartNew()
                         let mutable codec: IDesktopDecoder option = None
                         let mutable video = decoder.IsSome
                         let mutable dims = 0,0
@@ -539,7 +648,8 @@ type RemoteDesktopService(node: Node) =
                         let mutable empty = 0
                         let requests = Collections.Generic.Queue<Task<byte[]>>()
                         let request () =
-                            let data = Array.zeroCreate<byte> 21
+                            let data = Array.zeroCreate<byte> (if adaptive then 22 else 21)
+                            if adaptive then data[21] <- max (if large then 1uy else 2uy) (policy.Select options.Quality)
                             id.TryWriteBytes(data.AsSpan()) |> ignore
                             BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(16), index)
                             if video then data[20] <- 1uy
@@ -554,6 +664,7 @@ type RemoteDesktopService(node: Node) =
                                 match packet[0] with
                                 | 0uy ->
                                     video <- false
+                                    policy.Sample(elapsed.ElapsedMilliseconds,true)
                                     do! display { Bytes = packet[1..]; Width = 0; Height = 0; Reliable = true }
                                 | 1uy when packet.Length >= 5 ->
                                     if video then
@@ -565,6 +676,9 @@ type RemoteDesktopService(node: Node) =
                                             invalidOp "Недопустимый размер видео"
                                         let! pixels = Task.Run(fun () ->
                                             try
+                                                if adaptive && dims <> (width,height) then
+                                                    codec |> Option.iter _.Dispose()
+                                                    codec <- None
                                                 if codec.IsNone then
                                                     codec <- Some(decoder.Value.Invoke(width,height))
                                                     dims <- width,height
@@ -574,6 +688,7 @@ type RemoteDesktopService(node: Node) =
                                                 video <- false
                                                 [||])
                                         if pixels.Length = width*height*4 then
+                                            policy.Sample(elapsed.ElapsedMilliseconds,false)
                                             empty <- 0
                                             do! display { Bytes = pixels; Width = width; Height = height; Reliable = true }
                                         else
@@ -594,7 +709,8 @@ type RemoteDesktopService(node: Node) =
                             ct.ThrowIfCancellationRequested()
                             do! display { Bytes = bytes; Width = 0; Height = 0; Reliable = reliable }
                 with :? RpcException as ex when ex.Status = RpcStatus.Forbidden ->
-                    invalidOp (if control then "На хосте разрешите этому устройству просмотр и управление." else "Откройте карточку этого устройства на хосте и разрешите запросы просмотра.")
+                    let rights = (if control then "просмотр и управление" else "просмотр") + (if options.Audio then " и системный звук" else "")
+                    invalidOp $"Нужно разрешение на {rights}. Запросите доступ или выдайте право в карточке устройства на хосте."
             finally
                 linked.Cancel()
                 lock gate (fun () -> viewer <- None)
@@ -603,13 +719,16 @@ type RemoteDesktopService(node: Node) =
         }
 
     member this.WatchAsync(deviceId, display: byte[] -> bool -> Task, cancellation) =
-        this.Watch(deviceId, false, false, false, ignore, (fun f -> display f.Bytes f.Reliable), cancellation)
+        this.Watch(deviceId, false, DesktopOptions(DesktopQuality.HD,false), false, ignore, (fun f -> display f.Bytes f.Reliable), cancellation)
 
     member this.ConnectAsync(deviceId, control, ready, display, cancellation) =
-        this.Watch(deviceId, true, true, control, ready, display, cancellation)
+        this.Watch(deviceId, true, DesktopOptions(DesktopQuality.Auto,false), control, ready, display, cancellation)
 
-    member this.ConnectAsync(deviceId, control, fullHD, ready, display, cancellation) =
-        this.Watch(deviceId, true, fullHD, control, ready, display, cancellation)
+    member this.ConnectAsync(deviceId, control, fullHD: bool, ready, display, cancellation) =
+        this.Watch(deviceId, true, DesktopOptions((if fullHD then DesktopQuality.FullHD else DesktopQuality.HD),false), control, ready, display, cancellation)
+
+    member this.ConnectAsync(deviceId, control, options: DesktopOptions, ready, display, cancellation) =
+        this.Watch(deviceId, true, options, control, ready, display, cancellation)
 
     member this.StopAsync() =
         lock gate (fun () -> stopped <- true)

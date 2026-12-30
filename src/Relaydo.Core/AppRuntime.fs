@@ -33,6 +33,7 @@ type AppRuntime
     /// This device on the network. Started by StartNodeAsync.
     member _.Node = node
     member _.Automations = automations
+    member val Access = AccessRequests(node, plugins.IsActive, extensions.Actions, plugins.TryGet<RemoteDesktopService>("remote-desktop"))
     member _.Extensions = extensions
     member _.Plugins = plugins
     member _.Chat = plugins.TryGet<ChatService>("chat")

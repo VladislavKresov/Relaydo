@@ -23,32 +23,34 @@ public static class PrimaryScreen
         Check(GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), InputDesktop,
             out int active, sizeof(int), out _) && active != 0);
 
-    private static double Scale(int w, int h, bool fullHD) =>
+    private static double Scale(int w, int h, bool fullHD, bool economy) =>
+        economy ? Math.Min(1, Math.Min(854.0 / Math.Max(w,h), 480.0 / Math.Min(w,h))) :
         fullHD ? Math.Min(1, Math.Min(1920.0 / Math.Max(w,h), 1080.0 / Math.Min(w,h)))
                : Math.Min(1, Math.Min(1280.0 / w, 800.0 / h));
 
-    internal static (int, int) VideoSize(bool fullHD)
+    internal static (int, int) VideoSize(bool fullHD, bool economy = false)
     {
         int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
         Check(w > 0 && h > 0);
-        double scale = Scale(w,h,fullHD);
+        double scale = Scale(w,h,fullHD,economy);
         int mask = fullHD ? ~1 : ~15;
         return ((int)Math.Round(w * scale) & mask, (int)Math.Round(h * scale) & mask);
     }
 
     public static byte[] Capture() => CaptureVideo(0, 0, false, null);
+    public static byte[] CaptureEconomy() => CaptureVideo(0, 0, false, null, true);
     public static byte[] CaptureFullHD() => CaptureVideo(0, 0, true, null);
 
-    internal static byte[] CaptureVideo(int targetWidth, int targetHeight, bool fullHD, Func<IntPtr, byte[]>? encode)
+    internal static byte[] CaptureVideo(int targetWidth, int targetHeight, bool fullHD, Func<IntPtr, byte[]>? encode, bool economy = false)
     {
         CheckDesktop();
         int w = GetSystemMetrics(0), h = GetSystemMetrics(1);
         Check(w > 0 && h > 0);
-        double scale = Scale(w,h,fullHD);
+        double scale = Scale(w,h,fullHD,economy);
         int width = Math.Max(1, (int)(w * scale)), height = Math.Max(1, (int)(h * scale));
         if (encode != null)
         {
-            Check(VideoSize(fullHD) == (targetWidth, targetHeight));
+            Check(VideoSize(fullHD,economy) == (targetWidth, targetHeight));
             width = targetWidth;
             height = targetHeight;
         }

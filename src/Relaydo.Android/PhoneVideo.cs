@@ -29,7 +29,7 @@ internal sealed class PhoneEncoder : IDesktopEncoder
         {
             using var format = MediaFormat.CreateVideoFormat("video/avc", width, height);
             format.SetInteger("color-format", 0x7f000789); // COLOR_FormatSurface
-            format.SetInteger("bitrate", width*height > 1280*800 ? 12000000 : 6000000);
+            format.SetInteger("bitrate", width*height > 1280*800 ? 12000000 : width*height <= 854*480 ? 2100000 : 6000000);
             format.SetInteger("frame-rate", 60);
             format.SetInteger("i-frame-interval", 1);
             format.SetInteger("max-bframes", 0);

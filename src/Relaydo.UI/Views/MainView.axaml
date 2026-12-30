@@ -349,6 +349,8 @@
                                 <Border x:Name="ActionCard" Classes="card">
                                     <StackPanel Spacing="8">
                                         <TextBlock Text="Приложения и команды" FontWeight="SemiBold" />
+                                        <Button Classes="askAccess" Content="Запросить доступ…" IsVisible="{Binding CanAsk}"
+                                                HorizontalAlignment="Stretch" IsEnabled="{Binding IsOnline}" />
                                         <Button Classes="viewScreen accent" IsVisible="{Binding CanViewScreen}"
                                                 IsEnabled="{Binding IsOnline}" HorizontalAlignment="Stretch"
                                                 HorizontalContentAlignment="Stretch" Padding="16,12">
@@ -362,9 +364,13 @@
                                         </Button>
                                         <Button Classes="viewScreen controlScreen" IsVisible="{Binding CanControl}" IsEnabled="{Binding IsOnline}"
                                                 HorizontalAlignment="Stretch" Content="{Binding ControlLabel}" Padding="16,12" />
-                                        <CheckBox IsVisible="{Binding SupportsFullHD}" IsChecked="{Binding FullHD, Mode=TwoWay}">
-                                            <TextBlock Text="Full HD · до 1920 × 1080" TextWrapping="Wrap" />
-                                        </CheckBox>
+                                        <ComboBox IsVisible="{Binding SupportsFullHD}" SelectedIndex="{Binding Quality, Mode=TwoWay}" HorizontalAlignment="Stretch">
+                                            <ComboBoxItem Content="Качество · Авто" />
+                                            <ComboBoxItem Content="Full HD · до 1920 × 1080" />
+                                            <ComboBoxItem Content="HD · до 1280 × 800" />
+                                            <ComboBoxItem Content="Экономия · до 854 × 480" />
+                                        </ComboBox>
+                                        <CheckBox IsVisible="{Binding CanListen}" Content="Слушать системный звук" IsChecked="{Binding Listen, Mode=TwoWay}" />
                                         <Button Content="{OnPlatform Default='Обновить список', Android=Обновить}" Command="{Binding RefreshActionsCommand}" IsEnabled="{Binding IsOnline}" />
                                         <TextBlock Text="{Binding ActionStatus}" Classes="muted" TextWrapping="Wrap"
                                                    IsVisible="{Binding ActionStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -481,13 +487,20 @@
                                     <StackPanel Spacing="6">
                                         <TextBlock Text="Что этому устройству можно здесь" FontWeight="SemiBold" />
                                         <CheckBox IsVisible="{Binding CanShareScreen}" IsChecked="{Binding AllowScreen, Mode=TwoWay}">
-                                            <TextBlock Text="Запрашивать просмотр экрана с моим подтверждением" TextWrapping="Wrap" />
+                                            <TextBlock Text="Запрашивать просмотр экрана" TextWrapping="Wrap" />
                                         </CheckBox>
                                         <CheckBox IsVisible="{Binding CanHostControl}" IsEnabled="{Binding AllowScreen}" IsChecked="{Binding AllowControl, Mode=TwoWay}">
-                                            <TextBlock Text="Запрашивать управление с моим подтверждением" TextWrapping="Wrap" />
+                                            <TextBlock Text="Запрашивать управление" TextWrapping="Wrap" />
                                         </CheckBox>
+                                        <CheckBox Content="Передавать системный звук" IsVisible="{Binding CanHostAudio}" IsEnabled="{Binding AllowScreen}" IsChecked="{Binding AllowAudio, Mode=TwoWay}" />
+                                        <StackPanel Margin="16,0,0,6" IsVisible="{Binding AllowScreen}">
+                                            <CheckBox Content="Разрешать всегда · просмотр" IsChecked="{Binding AlwaysView, Mode=TwoWay}" />
+                                            <CheckBox Content="Также управление" IsVisible="{Binding AllowControl}" IsEnabled="{Binding AlwaysView}" IsChecked="{Binding AlwaysControl, Mode=TwoWay}" />
+                                            <CheckBox Content="Также звук" IsVisible="{Binding AllowAudio}" IsEnabled="{Binding AlwaysView}" IsChecked="{Binding AlwaysAudio, Mode=TwoWay}" />
+                                            <TextBlock Classes="muted" TextWrapping="Wrap" Text="Для выбранных прав Relaydo не будет запрашивать подтверждение сеанса." />
+                                        </StackPanel>
                                         <StackPanel IsVisible="{Binding HasControlSettings}" Spacing="6">
-                                            <TextBlock Classes="muted" TextWrapping="Wrap" Text="Для управления телефоном включите службу Relaydo в специальных возможностях Android. Каждый сеанс нужно подтвердить отдельно." />
+                                            <TextBlock Classes="muted" TextWrapping="Wrap" Text="Для управления телефоном включите службу Relaydo в специальных возможностях Android. Android запросит подтверждение при начале нового показа экрана." />
                                             <Button Classes="controlSettings" Content="Специальные возможности" />
                                         </StackPanel>
                                         <ItemsControl ItemsSource="{Binding ActionGrants}">

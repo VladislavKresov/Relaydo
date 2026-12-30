@@ -8,8 +8,9 @@ Import-Module "$vs/Common7/Tools/Microsoft.VisualStudio.DevShell.dll"
 Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64' | Out-Null
 $out = New-Item -ItemType Directory -Force $Destination
 $src = Join-Path $PSScriptRoot '../src/Relaydo.Platform.Desktop/Windows/Video.cpp'
+$audio = Join-Path $PSScriptRoot '../src/Relaydo.Platform.Desktop/Windows/Audio.cpp'
 Push-Location $out.FullName
 try {
-    & cl.exe /nologo /std:c++17 /EHsc /O2 /MT /LD /guard:cf $src /link /out:Relaydo.Video.dll mfplat.lib mfuuid.lib wmcodecdspuuid.lib ole32.lib oleaut32.lib uuid.lib
+    & cl.exe /nologo /std:c++17 /EHsc /O2 /MT /LD /guard:cf $src $audio /link /out:Relaydo.Video.dll mfplat.lib mfuuid.lib wmcodecdspuuid.lib ole32.lib oleaut32.lib uuid.lib
     if ($LASTEXITCODE) { throw 'Windows video bridge compilation failed.' }
 } finally { Pop-Location }

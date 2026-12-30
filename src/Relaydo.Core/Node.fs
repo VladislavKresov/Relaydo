@@ -457,7 +457,7 @@ type Node
                               PairedAt = DateTimeOffset.Now
                               LastSeen = Some DateTimeOffset.Now
                               EndPoints = previous |> Option.map (fun p -> p.EndPoints) |> Option.defaultValue []
-                              Permissions = previous |> Option.map (fun p -> p.Permissions) |> Option.defaultValue Permission.defaults
+                              Permissions = previous |> Option.map (fun p -> p.Permissions &&& ~~~(Permission.desktop ||| Permission.always)) |> Option.defaultValue Permission.defaults
                               RevokedByPeer = false }
                         peers.Save(record, token)
                         log.LogInformation("Paired with {Peer} ({Name})", s.PeerDeviceId, info.DeviceName)
@@ -1462,7 +1462,7 @@ type Node
                   PairedAt = DateTimeOffset.Now
                   LastSeen = Some DateTimeOffset.Now
                   EndPoints = previous |> Option.map (fun p -> p.EndPoints) |> Option.defaultValue []
-                  Permissions = previous |> Option.map (fun p -> p.Permissions) |> Option.defaultValue Permission.defaults
+                  Permissions = previous |> Option.map (fun p -> p.Permissions &&& ~~~(Permission.desktop ||| Permission.always)) |> Option.defaultValue Permission.defaults
                   RevokedByPeer = false }
             registerPeer s (fun () ->
                 peers.Save(record, token)
@@ -1495,7 +1495,7 @@ type Node
         }
 
     member _.SetPermissions(deviceId: string, permissions: Permission) =
-        peers.Update(deviceId, fun r -> { r with Permissions = permissions }) |> ignore
+        peers.Update(deviceId, fun r -> { r with Permissions = Permission.normalize permissions }) |> ignore
 
     /// Remembers an address for a paired device (typed by the user) and retries it now.
     member _.AddEndPoint(deviceId: string, endpoint: IPEndPoint) =

@@ -66,7 +66,7 @@ struct Codec {
         check(MFSetAttributeRatio(t.Get(), MF_MT_PIXEL_ASPECT_RATIO, 1, 1));
         check(t->SetUINT32(MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive));
         if (avc && encode) {
-            check(t->SetUINT32(MF_MT_AVG_BITRATE, w*h > 1280*800 ? 16000000 : 8000000));
+            check(t->SetUINT32(MF_MT_AVG_BITRATE, w*h > 1280*800 ? 16000000 : w*h <= 854*480 ? 2200000 : 8000000));
             check(t->SetUINT32(MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_Base));
         }
         return t;

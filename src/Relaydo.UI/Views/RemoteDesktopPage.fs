@@ -37,6 +37,7 @@ module internal RemoteDesktopPage =
             finally pinned.Free()
 
     let create (service: RemoteDesktopService) (peer: DeviceViewModel) control (close: unit -> unit) =
+        let options = DesktopOptions(enum<DesktopQuality> peer.Quality, peer.CanListen && peer.Listen)
         let page = Grid(RowDefinitions = RowDefinitions("Auto,*,Auto,Auto"), RowSpacing = 8.)
         let header = Grid(ColumnDefinitions = ColumnDefinitions("*,Auto"), ColumnSpacing = 10.)
         let titles = StackPanel(VerticalAlignment = VerticalAlignment.Center, Spacing = 2.)
@@ -52,6 +53,22 @@ module internal RemoteDesktopPage =
             else "Ctrl + колесо · масштаб   /   Ctrl + Alt + F12 · вернуть клавиатуру"
         let hint = TextBlock(Text = subtitle, FontSize = 12., Opacity = 0.75, TextWrapping = TextWrapping.Wrap)
         titles.Children.Add hint
+        let media = StackPanel(Orientation = Orientation.Horizontal, Spacing = 6.)
+        let modes = [| "Авто"; "Full HD"; "HD"; "Экономия" |]
+        let quality = Button(Content = modes[peer.Quality], MinHeight = 32., IsVisible = service.Adaptive peer.DeviceId)
+        quality.Click.Add(fun _ ->
+            peer.Quality <- (peer.Quality + 1) % modes.Length
+            options.Quality <- enum<DesktopQuality> peer.Quality
+            quality.Content <- modes[peer.Quality])
+        ToolTip.SetTip(quality,"Сменить качество изображения")
+        let sound = Button(Content = "Звук вкл.", IsVisible = options.Audio, MinHeight = 32.)
+        sound.Click.Add(fun _ ->
+            options.Muted <- not options.Muted
+            sound.Content <- if options.Muted then "Без звука" else "Звук вкл.")
+        media.Children.Add quality
+        media.Children.Add sound
+        media.IsVisible <- false
+        titles.Children.Add media
         let leave = Button(Content = "Отмена", MinHeight = 42.)
         leave.Click.Add(fun _ -> close ())
         Grid.SetColumn(leave, 1)
@@ -72,6 +89,9 @@ module internal RemoteDesktopPage =
                                 TextAlignment = TextAlignment.Center, Foreground = Brushes.White, FontSize = 17.)
         notice.Children.Add progress
         notice.Children.Add message
+        let request = Button(Content = "Запросить доступ…", HorizontalAlignment = HorizontalAlignment.Center, IsVisible = false)
+        request.Classes.Add "askAccess"
+        notice.Children.Add request
         canvas.Children.Add pan
         canvas.Children.Add surface
         canvas.Children.Add notice
@@ -158,6 +178,7 @@ module internal RemoteDesktopPage =
                     image.Source <- next
                     if previous |> Option.forall (fun old -> old.PixelSize <> next.PixelSize) then resize ()
                     if input.IsNone then
+                        media.IsVisible <- quality.IsVisible || sound.IsVisible
                         actions.IsVisible <- true
                         keyboard.IsVisible <- controller.IsSome
                         input <- Some (DesktopGestures.attach service surface viewport layout tools leave hint phone controller)
@@ -167,6 +188,9 @@ module internal RemoteDesktopPage =
                     if not clock.IsRunning then clock.Start()
                     frames <- frames + 1
                     if frames = 1 || clock.ElapsedMilliseconds >= 1000L then
+                        if options.AudioFailed then
+                            sound.Content <- "Звук недоступен"
+                            sound.IsEnabled <- false
                         let transport = if frame.Video then "H.264 · GPU" elif frame.Reliable then "JPEG · TCP" else "JPEG · UDP"
                         let resolution = $"{next.PixelSize.Width} × {next.PixelSize.Height}"
                         if clock.ElapsedMilliseconds >= 1000L then
@@ -183,7 +207,7 @@ module internal RemoteDesktopPage =
                 task {
                     let mutable reason = "Просмотр завершён"
                     try
-                        do! service.ConnectAsync(peer.DeviceId, control, peer.FullHD, ready, display, stop.Token)
+                        do! service.ConnectAsync(peer.DeviceId, control, options, ready, display, stop.Token)
                     with
                     | :? OperationCanceledException -> ()
                     | :? TimeoutException -> reason <- "Устройство не ответило вовремя"
@@ -192,9 +216,12 @@ module internal RemoteDesktopPage =
                     if attached then
                         keyboard.IsVisible <- false
                         tools.IsVisible <- false
+                        media.IsVisible <- false
+                        actions.IsVisible <- false
                         leave.Content <- "Назад"
                         pan.IsVisible <- false
                         notice.IsVisible <- true
+                        request.IsVisible <- peer.CanAsk && frames = 0 && not clock.IsRunning
                         message.Text <- reason
                         progress.IsVisible <- false
                         zoom.IsVisible <- false

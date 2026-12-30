@@ -11,13 +11,14 @@ public sealed class WindowsVideo : IDesktopEncoder, IDesktopDecoder
     private IntPtr codec;
     private readonly byte[] buffer;
     private readonly bool encoding;
-    private readonly bool fullHD;
+    private readonly bool fullHD, economy;
     public int Width { get; }
     public int Height { get; }
 
-    private WindowsVideo(int width, int height, bool encode, bool fullHD = false)
+    private WindowsVideo(int width, int height, bool encode, bool fullHD = false, bool economy = false)
     {
         this.fullHD = fullHD;
+        this.economy = economy;
         (Width, Height, encoding) = (width, height, encode);
         buffer = new byte[encode ? 512 * 1024 : width * height * 4];
         Marshal.ThrowExceptionForHR(video_open(width, height, encode ? 1 : 0, out codec));
@@ -26,10 +27,11 @@ public sealed class WindowsVideo : IDesktopEncoder, IDesktopDecoder
 
     public static IDesktopEncoder Encoder() => CreateEncoder(false);
     public static IDesktopEncoder FullHD() => CreateEncoder(true);
-    private static IDesktopEncoder CreateEncoder(bool fullHD)
+    public static IDesktopEncoder Economy() => CreateEncoder(false, true);
+    private static IDesktopEncoder CreateEncoder(bool fullHD, bool economy = false)
     {
-        var (w, h) = PrimaryScreen.VideoSize(fullHD);
-        return new WindowsVideo(w, h, true, fullHD);
+        var (w, h) = PrimaryScreen.VideoSize(fullHD, economy);
+        return new WindowsVideo(w, h, true, fullHD, economy);
     }
 
     public static IDesktopDecoder Decoder(int width, int height) => new WindowsVideo(width, height, false);
@@ -38,7 +40,7 @@ public sealed class WindowsVideo : IDesktopEncoder, IDesktopDecoder
     {
         int n = Process(ptr, Width * Height * 4);
         return buffer.AsSpan(0, n).ToArray();
-    });
+    }, economy);
 
     public unsafe byte[] Decode(byte[] frame)
     {

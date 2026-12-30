@@ -59,6 +59,7 @@ module Program =
                 rejected.Add "extensions (>64)"
                 Array.empty
         let runtime = AppRuntime.Initialize(platform, actions)
+        runtime.Access.Enable(Action<AccessInvitation>(RemoteDesktopHost.ask))
         if OperatingSystem.IsWindows() then
             runtime.RemoteDesktop |> Option.iter RemoteDesktopHost.attach
         let extensionLog = runtime.CreateLogger "Relaydo.Extensions"

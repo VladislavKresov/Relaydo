@@ -21,6 +21,7 @@
     <Compile Include="Session.fs" />
     <Compile Include="Node.fs" />
     <Compile Include="DesktopViewport.fs" />
+    <Compile Include="DesktopMedia.fs" />
     <Compile Include="RemoteDesktop.fs" />
     <Compile Include="Chat.fs" />
     <Compile Include="Clipboard.fs" />
@@ -34,6 +35,7 @@
     <Compile Include="PluginChats.fs" />
     <Compile Include="SharedChats.fs" />
     <Compile Include="Automations.fs" />
+    <Compile Include="AccessRequests.fs" />
     <Compile Include="AppRuntime.fs" />
   </ItemGroup>
 

@@ -373,3 +373,146 @@ let ``only negotiated viewers receive full HD and older hosts keep their capture
         do! sharing.StopAsync()
         do! viewing.StopAsync()
     }
+
+[<Fact>]
+let ``desktop preferences depend on the exact grants and quality changes use hysteresis`` () =
+    let all = Permission.desktop ||| Permission.always
+    Assert.Equal(Permission.None, Permission.normalize (all &&& ~~~Permission.RemoteView))
+    Assert.Equal(Permission.desktop, Permission.normalize (all &&& ~~~Permission.AlwaysView))
+    Assert.False(Permission.has Permission.AlwaysAudio (Permission.normalize (all &&& ~~~Permission.RemoteAudio)))
+    Assert.False(Permission.has Permission.AlwaysControl (Permission.normalize (all &&& ~~~Permission.RemoteControl)))
+    let policy = QualityPolicy()
+    let auto () = policy.Select DesktopQuality.Auto
+    policy.Sample(1500L,false)
+    Assert.Equal(1uy,auto())
+    policy.Sample(3000L,false)
+    Assert.Equal(2uy,auto())
+    Assert.Equal(3uy,policy.Select DesktopQuality.Economy)
+    Assert.Equal(1uy,policy.Select DesktopQuality.FullHD)
+    for i in 1..300 do policy.Sample(3000L+int64 i*20L,false)
+    Assert.Equal(1uy,auto())
+
+[<Fact>]
+let ``permission requests are restricted to missing local rights and exact plugin revisions`` () =
+    task {
+        use dirA = new TestDirectory()
+        use dirB = new TestDirectory()
+        use host = new TestNode(dirA.Path,"Host")
+        use viewer = new TestNode(dirB.Path,"Viewer")
+        let sharing = RemoteDesktopService(host.Node)
+        sharing.EnableControl(ignore,fun () -> [|1uy|])
+        let action = { Id = "demo"; Title = "Demo"; Revision = "v4"; Example = ""; Mode = "call"; Choices = ""; Ui = ""; Shared = false }
+        let service = AccessRequests(host.Node, ((<>) "clipboard"),[action],Some sharing)
+        let client = AccessRequests(viewer.Node, (fun _ -> false),[],None)
+        let prompts = System.Threading.Channels.Channel.CreateUnbounded<AccessInvitation>()
+        service.Enable(fun r -> prompts.Writer.TryWrite r |> ignore)
+        do! host.StartAsync()
+        do! viewer.StartAsync()
+        let! _ = pairByCode host viewer
+        let peer () = (host.Node.Peers.TryFind viewer.Id).Value
+        let! choices = client.ListAsync host.Id
+        Assert.Equal<Set<string>>(set ["action:demo@v4";"view";"control";"browse";"write";"relay";"visible"], choices |> List.map _.Key |> Set.ofList)
+        for key in ["audio";"clipboard";"action:demo@v3";"AlwaysControl";"history:demo@v4";"messages"] do
+            let! _ = Assert.ThrowsAsync<RpcException>(fun () -> client.RequestAsync(host.Id,key) :> Task)
+            ()
+        let request key = client.RequestAsync(host.Id,key)
+        let next () = prompts.Reader.ReadAsync().AsTask().WaitAsync(timeout)
+        let first = request "view"
+        let! allow = next ()
+        Assert.True(allow.Desktop)
+        let! _ = Assert.ThrowsAsync<RpcException>(fun () -> request "relay" :> Task)
+        allow.Approve(true)
+        let! ok = first
+        Assert.True(ok)
+        Assert.Equal(Permission.defaults ||| Permission.RemoteView ||| Permission.AlwaysView,(peer()).Permissions)
+        let plugin = request "action:demo@v4"
+        let! launch = next ()
+        Assert.False(launch.Desktop)
+        launch.Approve(true)
+        let! accepted = plugin
+        Assert.True(accepted)
+        Assert.Equal<Set<string>>(set [action.Key],(peer()).ExtensionGrants)
+        let ask = request "control"
+        let! reject = next ()
+        reject.Reject()
+        let! denied = ask
+        Assert.False(denied)
+        Assert.False(Permission.has Permission.RemoteControl (peer()).Permissions)
+        do! sharing.StopAsync()
+    }
+
+[<Fact>]
+let ``viewers have independent frame windows audio consent and revocation alongside one controller`` () =
+    task {
+        use dirA = new TestDirectory()
+        use dirB = new TestDirectory()
+        use dirC = new TestDirectory()
+        use host = new TestNode(dirA.Path,"Host")
+        use viewer = new TestNode(dirB.Path,"Viewer")
+        use other = new TestNode(dirC.Path,"Other")
+        let sharing = RemoteDesktopService(host.Node)
+        let requests = System.Threading.Channels.Channel.CreateUnbounded<ScreenShare>()
+        let next () = requests.Reader.ReadAsync().AsTask().WaitAsync(timeout)
+        let mutable disposed = false
+        sharing.SetAudioCapture(fun () ->
+            { new IDesktopAudio with
+                member _.Read() = [|43uy;0uy|]
+                member _.Write _ = failwith "No playback on host"
+                member _.Dispose() = disposed <- true })
+        sharing.SetFullHD((fun () -> failwith "JPEG only"), fun () -> [|108uy|])
+        sharing.SetEconomy((fun () -> failwith "JPEG only"), fun () -> [|48uy|])
+        sharing.EnableControl((fun share -> requests.Writer.TryWrite share |> ignore), fun () -> [|72uy|])
+        do! host.StartAsync()
+        do! viewer.StartAsync()
+        do! other.StartAsync()
+        let! _ = pairByCode host viewer
+        let! _ = pairByCode host other
+        grant host viewer
+        host.Node.SetPermissions(other.Id,Permission.desktop ||| Permission.AlwaysView)
+        let call (client: TestNode) name bytes = client.Node.CallAsync(host.Id,name,bytes)
+        let first,second = Guid.NewGuid().ToByteArray(),Guid.NewGuid().ToByteArray()
+        let view () = call viewer "desktop.v1.start" (Array.append first [|3uy|])
+        let! _ = Assert.ThrowsAsync<RpcException>(fun () -> view () :> Task)
+        host.Node.SetPermissions(viewer.Id,Permission.desktop)
+        let watching = view ()
+        let! v = next ()
+        Assert.False(v.AutoApproved)
+        Assert.True(v.Audio)
+        Assert.True(v.Remember())
+        Assert.True(v.Approve())
+        let! _ = watching
+        let controlling = call other "desktop.v2.control" second
+        let! c = next ()
+        Assert.False(c.AutoApproved)
+        Assert.False(c.Audio)
+        Assert.True(c.ApproveControl({ new IDesktopInput with
+                                           member _.Apply _ = ()
+                                           member _.Dispose() = () }))
+        let! _ = controlling
+        let audio client id = call client "desktop.v3.audio" id
+        let! _ = Assert.ThrowsAsync<RpcException>(fun () -> audio other second :> Task)
+        let! _ = Assert.ThrowsAsync<RpcException>(fun () -> audio other first :> Task)
+        let! pcm = audio viewer first
+        Assert.Equal(43uy, pcm[0])
+        let frame client id n quality = call client "desktop.v2.frame" (Array.append id [|n;0uy;0uy;0uy;0uy;quality|])
+        let! a = frame viewer first 0uy 1uy
+        let! b = frame other second 0uy 2uy
+        let! small = frame viewer first 1uy 3uy
+        Assert.Equal((108uy,72uy,48uy),(a[1],b[1],small[1]))
+        let! _ = call viewer "desktop.v1.stop" first
+        do! v.Ended.WaitAsync(timeout)
+        do! waitUntil "capture disposed" timeout (fun () -> disposed)
+        let! _ = Assert.ThrowsAsync<RpcException>(fun () -> call viewer "desktop.v2.control" first :> Task)
+        let again = view ()
+        let! remembered = next ()
+        Assert.True(remembered.AutoApproved)
+        Assert.True(remembered.Approve())
+        let! _ = again
+        host.Node.SetPermissions(viewer.Id,Permission.desktop ||| Permission.AlwaysView)
+        do! remembered.Ended.WaitAsync(timeout)
+        Assert.False(c.Ended.IsCompleted)
+        let! stillLive = frame other second 1uy 2uy
+        Assert.Equal(72uy,stillLive[1])
+        do! sharing.StopAsync()
+        do! c.Ended.WaitAsync(timeout)
+    }

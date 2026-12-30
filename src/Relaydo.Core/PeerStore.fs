@@ -34,12 +34,34 @@ type Permission =
     | ShareViaRelay = 512
     /// Read a snapshot of this device's system clipboard on request.
     | ReadClipboard = 1024
+    | RemoteAudio = 2048
+    /// These three preferences can only be chosen by the local owner.
+    | AlwaysView = 4096
+    | AlwaysControl = 8192
+    | AlwaysAudio = 16384
 
 module Permission =
     /// Granted to a newly paired device.
     let defaults = Permission.Messages ||| Permission.ReceiveFiles
 
     let has (required: Permission) (granted: Permission) = granted &&& required = required
+
+    let desktop = Permission.RemoteView ||| Permission.RemoteControl ||| Permission.RemoteAudio
+    let always = Permission.AlwaysView ||| Permission.AlwaysControl ||| Permission.AlwaysAudio
+
+    let normalize flags =
+        let dropUnless required dependent value =
+            if has required value then value else value &&& ~~~dependent
+        flags
+        |> dropUnless Permission.RemoteView (Permission.RemoteControl ||| Permission.RemoteAudio ||| always)
+        |> dropUnless Permission.AlwaysView (Permission.AlwaysControl ||| Permission.AlwaysAudio)
+        |> dropUnless Permission.RemoteControl Permission.AlwaysControl
+        |> dropUnless Permission.RemoteAudio Permission.AlwaysAudio
+
+    let remember requested =
+        Permission.AlwaysView |||
+        (if has Permission.RemoteControl requested then Permission.AlwaysControl else Permission.None) |||
+        (if has Permission.RemoteAudio requested then Permission.AlwaysAudio else Permission.None)
 
 /// A paired device as remembered by this device. The pairing token is kept separately in the key store.
 type PeerRecord =

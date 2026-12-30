@@ -69,7 +69,9 @@ type ActionGrantViewModel(runtime: AppRuntime, deviceId: string, action: Extensi
             runtime.Peers.TryFind deviceId
             |> Option.exists (fun peer -> peer.ExtensionGrants.Contains action.HistoryKey)
         and set value =
-            try runtime.Extensions.SetShared(deviceId, action, value)
+            try
+                if value && runtime.RemoteDesktop |> Option.exists _.UnderControl then invalidOp "Сначала завершите удалённое управление."
+                runtime.Extensions.SetShared(deviceId, action, value)
             with ex -> report ex.Message
             this.Refresh()
     member _.Allowed
@@ -77,7 +79,9 @@ type ActionGrantViewModel(runtime: AppRuntime, deviceId: string, action: Extensi
             runtime.Peers.TryFind deviceId
             |> Option.exists (fun peer -> peer.ExtensionGrants.Contains action.Key)
         and set value =
-            try runtime.Extensions.SetAllowed(deviceId, action, value)
+            try
+                if value && runtime.RemoteDesktop |> Option.exists _.UnderControl then invalidOp "Сначала завершите удалённое управление."
+                runtime.Extensions.SetAllowed(deviceId, action, value)
             with ex -> report ex.Message
             this.Refresh()
 
@@ -266,7 +270,8 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     let grants = runtime.Extensions.Actions |> List.map (fun action -> ActionGrantViewModel(runtime, deviceId, action, report))
     let remoteActions = ObservableCollection<RemoteActionViewModel>()
     let mutable actionStatus = ""
-    let mutable fullHD = true
+    let mutable quality = 0
+    let mutable listen = false
     let mutable loadedSession = None
     let refreshActions =
         AsyncRelayCommand(fun () ->
@@ -292,8 +297,13 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     let permissions () = peer () |> Option.map (fun p -> p.Permissions) |> Option.defaultValue Permission.None
 
     let setPermission (flag: Permission) (on: bool) =
-        let current = permissions ()
-        node.SetPermissions(deviceId, (if on then current ||| flag else current &&& ~~~flag))
+        if on && runtime.RemoteDesktop |> Option.exists _.UnderControl then
+            report "Завершите удалённое управление, чтобы выдать новые права."
+            this.Refresh()
+        else
+            node.Peers.Update(deviceId, fun p ->
+                let flags = if on then p.Permissions ||| flag else p.Permissions &&& ~~~flag
+                { p with Permissions = Permission.normalize flags }) |> ignore
 
     let attempt (action: unit -> Task) : Task =
         task {
@@ -539,18 +549,35 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     member this.ControlLabel = if this.IsPhoneHost then "Запросить управление Android" else "Запросить управление ПК"
     member _.HasControlSettings = runtime.RemoteDesktop |> Option.exists (fun s -> not (isNull s.OpenControlSettings))
     member _.SupportsFullHD = runtime.RemoteDesktop |> Option.exists (fun s -> s.CanFullHD deviceId)
-    member _.FullHD
-        with get () = fullHD
-        and set v = this.SetProperty(&fullHD,v) |> ignore
+    member _.Access = runtime.Access
+    member _.CanAsk = runtime.Access.Supported deviceId
+    member _.CanListen = runtime.RemoteDesktop |> Option.exists (fun s -> s.CanListen deviceId)
+    member _.CanHostAudio = runtime.RemoteDesktop |> Option.exists _.CanHostAudio
+    member _.Listen
+        with get () = listen
+        and set v = this.SetProperty(&listen,v) |> ignore
+    member _.Quality
+        with get () = quality
+        and set v = if v >= 0 && v <= 3 then this.SetProperty(&quality,v) |> ignore
+    member _.AllowAudio
+        with get () = Permission.has Permission.RemoteAudio (permissions ())
+        and set v = setPermission Permission.RemoteAudio v
+    member _.AlwaysView
+        with get () = Permission.has Permission.AlwaysView (permissions ())
+        and set v = setPermission Permission.AlwaysView v
+    member _.AlwaysControl
+        with get () = Permission.has Permission.AlwaysControl (permissions ())
+        and set v = setPermission Permission.AlwaysControl v
+    member _.AlwaysAudio
+        with get () = Permission.has Permission.AlwaysAudio (permissions ())
+        and set v = setPermission Permission.AlwaysAudio v
     member _.CanControl = runtime.RemoteDesktop |> Option.exists (fun service -> service.CanControl deviceId)
     member _.AllowControl
         with get () = Permission.has Permission.RemoteControl (permissions ())
         and set v = setPermission Permission.RemoteControl v
     member _.AllowScreen
         with get () = Permission.has Permission.RemoteView (permissions ())
-        and set v =
-            if not v then setPermission Permission.RemoteControl false
-            setPermission Permission.RemoteView v
+        and set v = setPermission Permission.RemoteView v
     member _.HasFiles = transfers.IsSome
     member _.HasSharedFolders = runtime.SharedFolders.IsSome
     member _.HasRelay = runtime.Plugins.IsActive "relay"
@@ -694,6 +721,12 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
         for remote in remoteActions do remote.Refresh()
         this.Notify(nameof this.AllowMessages)
         this.Notify(nameof this.AllowClipboard)
+        this.Notify(nameof this.CanAsk)
+        this.Notify(nameof this.CanListen)
+        this.Notify(nameof this.AllowAudio)
+        this.Notify(nameof this.AlwaysView)
+        this.Notify(nameof this.AlwaysAudio)
+        this.Notify(nameof this.AlwaysControl)
         this.Notify(nameof this.AllowScreen)
         this.Notify(nameof this.AllowControl)
         this.Notify(nameof this.CanControl)
