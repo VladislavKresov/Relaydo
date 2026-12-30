@@ -6,26 +6,36 @@ using Relaydo.Core;
 
 namespace Relaydo.Platform.Desktop.Linux;
 
+public enum WaylandStatus { NoSession, MediaUnavailable, PortalUnavailable, NoMonitor, ViewOnly, Ready }
+
 /// One invitation, one monitor and one fresh portal consent. Capture delegates
 /// must stay bound to the approved share, including in the frame cache.
 [SupportedOSPlatform("linux")]
 public sealed class WaylandDesktop : IDesktopInput
 {
-    private static readonly Lazy<(bool View, bool Control)> Support = new(() =>
+    private static readonly Lazy<WaylandStatus> Support = new(() =>
     {
         if (!OperatingSystem.IsLinux() || (string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY")) &&
             !string.Equals(Environment.GetEnvironmentVariable("XDG_SESSION_TYPE"), "wayland", StringComparison.OrdinalIgnoreCase)))
-            return default;
+            return WaylandStatus.NoSession;
         try
         {
-            if (WaylandPipeWire.Probe()) return Task.Run(WaylandPortal.ProbeAsync).GetAwaiter().GetResult();
+            if (!WaylandPipeWire.Probe()) return WaylandStatus.MediaUnavailable;
         }
-        catch (Exception) { /* Missing dependencies or no session bus. Do not fall back to X11. */ }
-        return default;
+        catch (Exception) { return WaylandStatus.MediaUnavailable; }
+
+        try
+        {
+            var (view, control) = Task.Run(WaylandPortal.ProbeAsync).GetAwaiter().GetResult();
+            if (!view) return WaylandStatus.NoMonitor;
+            return control ? WaylandStatus.Ready : WaylandStatus.ViewOnly;
+        }
+        catch (Exception) { return WaylandStatus.PortalUnavailable; }
     });
 
-    public static bool IsAvailable => Support.Value.View;
-    public static bool CanControl => Support.Value.Control;
+    public static WaylandStatus Status => Support.Value;
+    public static bool IsAvailable => Status is WaylandStatus.Ready or WaylandStatus.ViewOnly;
+    public static bool CanControl => Status == WaylandStatus.Ready;
 
     private readonly Task _ended;
     private readonly bool _control;

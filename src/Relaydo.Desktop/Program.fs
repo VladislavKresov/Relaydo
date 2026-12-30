@@ -20,14 +20,16 @@ module Program =
     /// Used by the Avalonia previewer as well, so it must not touch platform services.
     [<CompiledName "BuildAvaloniaApp">]
     let buildAvaloniaApp () =
-        AppBuilder
-            .Configure<App>()
-            .WithInterFont()
-            .UsePlatformDetect()
+        let builder =
+            AppBuilder.Configure<App>()
+                .WithInterFont()
+                .UsePlatformDetect()
 #if DEBUG
-            .WithDeveloperTools()
+                .WithDeveloperTools()
 #endif
-            .LogToTrace(areas = Array.empty)
+                .LogToTrace(areas = Array.empty)
+        if OperatingSystem.IsLinux() then builder.With(X11PlatformOptions(WmClass = "Relaydo"))
+        else builder
 
     /// "--data-dir <path>" runs an instance with its own identity and settings
     /// (several devices on one machine while developing).
@@ -39,7 +41,7 @@ module Program =
     let private pairingLink argv =
         argv |> Array.tryFind (fun (arg: string) -> arg.StartsWith("relaydo://", StringComparison.OrdinalIgnoreCase))
 
-    let private run argv (activation: EventWaitHandle | null) =
+    let private run argv (activation: EventWaitHandle | null) (instance: LinuxInstance | null) =
         let dataDirectory = dataDirOverride argv
         let platform = DesktopPlatform.Create(dataDirectory)
         let rejected = ResizeArray<string>()
@@ -64,7 +66,13 @@ module Program =
         if OperatingSystem.IsWindows() then
             runtime.RemoteDesktop |> Option.iter RemoteDesktopHost.attach
         elif OperatingSystem.IsLinux() then
-            runtime.RemoteDesktop |> Option.iter RemoteDesktopHost.attachLinux
+            let desktop = runtime.RemoteDesktop
+            desktop |> Option.iter RemoteDesktopHost.attachLinux
+            let backend = if RemoteDesktopHost.isWayland () then "Wayland" else "X11"
+            Microsoft.Extensions.Logging.LoggerExtensions.LogInformation(
+                runtime.CreateLogger "Relaydo.Startup",
+                "Remote Desktop: {Backend}; viewer={Viewer}; sharing={Sharing}; control={Control}",
+                backend, desktop.IsSome, desktop |> Option.exists _.CanShare, desktop |> Option.exists _.CanHostControl)
         let extensionLog = runtime.CreateLogger "Relaydo.Extensions"
         for file in rejected do
             Microsoft.Extensions.Logging.LoggerExtensions.LogWarning(extensionLog, "Rejected extension manifest {File}", file)
@@ -102,16 +110,22 @@ module Program =
         elif OperatingSystem.IsLinux() then
             App.ConfigureDesktopWindow <- Action<_>(fun window ->
                 PackageControls.attach window packages
+                let close = LinuxDesktop.attach window runtime.Settings instance
+                LinuxDesktop.addSharing window runtime.RemoteDesktop
                 runtime.RemoteDesktop |> Option.iter (fun service ->
-                    LinuxDesktop.addSharing window service
-                    window.Closed.Add(fun _ -> service.EndSharing(); service.EndViewing()))
+                    window.Closed.Add(fun _ -> service.EndSharing(); service.EndViewing())
+                    window.PropertyChanged.Add(fun change ->
+                        if change.Property = Avalonia.Controls.Window.IsVisibleProperty && not window.IsVisible then
+                            service.EndViewing()))
 #if LINUX_PORTABLE
                 match processPath, Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>() with
                 | Some path, NonNull metadata ->
                     LinuxDesktop.addShortcut window path dataDirectory
                     let updater = LinuxUpdates(http, metadata.InformationalVersion)
-                    UpdateControls.attach window updater path runtime.Settings (fun () -> restartPath <- Some path; window.Close())
+                    UpdateControls.attach window updater path runtime.Settings (fun () -> restartPath <- Some path; close ())
                 | _ -> ()
+#else
+                close |> ignore
 #endif
                 )
         let code =
@@ -141,13 +155,21 @@ module Program =
                     try instance.WaitOne(0)
                     with :? AbandonedMutexException -> true
                 if acquired then
-                    try run argv activation
+                    try run argv activation null
                     finally instance.ReleaseMutex()
                 else
                     if not (Array.contains "--startup" argv) then activation.Set() |> ignore
                     0, None
+            elif OperatingSystem.IsLinux() && (pairingLink argv).IsNone then
+                let profile =
+                    match dataDirOverride argv with
+                    | NonNull path -> Path.GetFullPath path
+                    | _ -> DesktopPlatform.DefaultDataDirectory()
+                use instance = LinuxInstance.Acquire(profile)
+                if isNull instance then 0, None
+                else run argv null instance
             else
-                run argv null
+                run argv null null
         match restartPath with
         | None -> ()
         | Some path ->

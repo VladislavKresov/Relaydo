@@ -22,7 +22,7 @@ module LocalText =
         match metadata.Id with
         | "devices" -> Locale.Text(metadata.Description, "Discover, pair and connect devices.")
         | "chat" -> Locale.Text(metadata.Description, "Send messages, keep chat history and deliver queued messages after reconnecting.")
-        | "remote-desktop" -> Locale.Text(metadata.Description, "View and control Windows and Android devices and listen to system audio. Set permissions for each device.")
+        | "remote-desktop" -> Locale.Text(metadata.Description, "View and control Windows, Android and Linux devices. Listen to system audio where supported. Set permissions for each device.")
         | "clipboard" -> Locale.Text(metadata.Description, "Read an authorized device’s clipboard and copy its contents on demand.")
         | "files" -> Locale.Text(metadata.Description, "Send files and folders, queue transfers and resume interrupted transfers.")
         | "shared-folders" -> Locale.Text(metadata.Description, "Browse shared folders, download files and upload changes.")

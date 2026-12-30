@@ -8,6 +8,7 @@
     <Compile Include="../../src/Relaydo.Platform.Desktop/DesktopUpdates.cs" Link="DesktopUpdates.cs" />
     <Compile Include="../../src/Relaydo.Platform.Desktop/Linux/LinuxUpdates.cs" Link="LinuxUpdates.cs" />
     <Compile Include="../../src/Relaydo.Platform.Desktop/Linux/LinuxShortcut.cs" Link="LinuxShortcut.cs" />
+    <Compile Include="../../src/Relaydo.Platform.Desktop/Linux/LinuxInstance.cs" Link="LinuxInstance.cs" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />

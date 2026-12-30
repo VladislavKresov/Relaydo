@@ -36,6 +36,12 @@ jobs:
     needs: verify
     uses: ./.github/workflows/ci.yml
 
+  linux:
+    needs: verify
+    uses: ./.github/workflows/linux.yml
+    with:
+      version: ${{ needs.verify.outputs.version }}
+
   package:
     needs: [verify, test]
     strategy:
@@ -76,11 +82,14 @@ jobs:
           retention-days: 14
 
   draft:
-    needs: package
+    needs: [package, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: release-*
@@ -107,4 +116,4 @@ jobs:
           flags=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" release/* --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --draft "${flags[@]}" --title "Relaydo $GITHUB_REF_NAME" --generate-notes
+            --verify-tag --draft "${flags[@]}" --title "Relaydo $GITHUB_REF_NAME" --notes-file CHANGELOG.md

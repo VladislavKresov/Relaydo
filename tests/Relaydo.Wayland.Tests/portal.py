@@ -1,8 +1,9 @@
-"""Private D-Bus portal and synthetic video source. No display or session credentials required."""
+"""Private D-Bus portal for the synthetic client or the published Relaydo app under Xvfb."""
 import contextlib
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -38,6 +39,7 @@ class Portal:
         self.runtime, self.node, self.serial = runtime, node, serial
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
         self.sessions = {}
+        self.probes = set()
         self.starts = self.fds = 0
         self.events = [
             ("NotifyPointerMotionAbsolute", (node, 639.0, 359.0)),
@@ -66,6 +68,12 @@ class Portal:
 
     def register(self, name, methods, properties):
         def read_property(bus, sender, path, iface, key):
+            if self.node is None:
+                # Match the packaged process itself, even if another bus client introspects the portal.
+                pid, = bus.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                     "org.freedesktop.DBus", "GetConnectionUnixProcessID",
+                                     V("(s)", (sender,)), None, Gio.DBusCallFlags.NONE, 1500, None).unpack()
+                self.probes.add((pid, iface, key))
             return V("u", properties[key])
         self.bus.register_object(ROOT, interface(name, methods, properties), self.call, read_property, None)
 
@@ -77,6 +85,8 @@ class Portal:
             reply.return_dbus_error("org.freedesktop.portal.Error.Failed", "Portal assertion failed")
 
     def handle(self, bus, sender, iface, method, args, reply):
+        if self.node is None:
+            raise AssertionError("Startup must not request a capture or control session")
         owner = sender[1:].replace(".", "_")
         status, result = 0, {}
         if method == "CreateSession":
@@ -132,8 +142,8 @@ class Portal:
 
 
 @contextlib.contextmanager
-def process(*command, env=None):
-    child = subprocess.Popen(command, env=env)
+def process(*command, **options):
+    child = subprocess.Popen(command, **options)
     try:
         yield child
     finally:
@@ -191,7 +201,47 @@ def test(runtime):
         assert portal.starts == 4 and portal.fds == 2 and not portal.events
 
 
+def test_app(runtime, executable):
+    if not os.environ.get("DISPLAY"):
+        raise RuntimeError("--app requires Xvfb")
+    portal = Portal(runtime, None, None)
+    env = {**os.environ, "XDG_SESSION_TYPE": "wayland", "PIPEWIRE_REMOTE": "unavailable",
+           "XDG_CONFIG_HOME": str(runtime / "config"), "XDG_DATA_HOME": str(runtime / "data"),
+           "XDG_CACHE_HOME": str(runtime / "cache")}
+    env.pop("WAYLAND_DISPLAY", None)
+    expected = "Remote Desktop: Wayland; viewer=True; sharing=True; control=True"
+    log = runtime / "app.log"
+    with log.open("wb") as output, process(executable, "--data-dir", runtime / "profile",
+                                          env=env, stdout=output, stderr=subprocess.STDOUT) as client:
+        required = {(client.pid, CAST, "AvailableSourceTypes"), (client.pid, REMOTE, "AvailableDeviceTypes")}
+        context = GLib.MainContext.default()
+        deadline = time.monotonic() + 45
+        while client.poll() is None and time.monotonic() < deadline:
+            while context.pending():
+                context.iteration(False)
+            if portal.failure:
+                raise AssertionError(portal.failure)
+            if required <= portal.probes and expected.encode() in log.read_bytes():
+                window = subprocess.run(["xwininfo", "-name", "Relaydo"], env={**env, "LC_ALL": "C"},
+                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=3)
+                if window.returncode == 0 and b"Map State: IsViewable" in window.stdout and client.poll() is None:
+                    print(f"Published Relaydo window visible. {expected}")
+                    return
+            time.sleep(0.05)
+        # Startup logs contain identifiers. Only report whitelisted status fields.
+        status = re.search(r"Remote Desktop: (?:Wayland|X11); viewer=(?:True|False); "
+                           r"sharing=(?:True|False); control=(?:True|False)", log.read_text(errors="replace"))
+        missing = sorted(key for _, _, key in required - portal.probes)
+        raise AssertionError(f"Relaydo exited ({client.poll()}) or window timed out. Missing probes: {missing}. "
+                             f"{status.group() if status else 'Remote Desktop status missing'}")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="relaydo-wayland-") as directory:
         os.environ.update(XDG_RUNTIME_DIR=directory, PIPEWIRE_RUNTIME_DIR=directory, HOME=directory)
-        test(Path(directory))
+        if len(sys.argv) == 3 and sys.argv[1] == "--app":
+            test_app(Path(directory), Path(sys.argv[2]).resolve(strict=True))
+        elif len(sys.argv) == 2 and sys.argv[1] != "--app":
+            test(Path(directory))
+        else:
+            sys.exit("Usage: portal.py <test.dll> | --app <Relaydo>")

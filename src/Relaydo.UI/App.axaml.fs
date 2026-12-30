@@ -26,6 +26,7 @@ type App() =
     static member val ConfigureDesktopWindow: Action<MainWindow> | null = null with get, set
 
     override this.Initialize() =
+        this.Name <- "Relaydo"
         AvaloniaXamlLoader.Load(this)
         Locale.Initialize(this)
 

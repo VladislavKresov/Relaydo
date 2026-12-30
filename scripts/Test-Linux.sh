@@ -45,6 +45,7 @@ case "${1:-}" in
     launch)
         dir=$(mktemp -d)
         tar -C "$dir" -xzf "release/$archive"
+        portal="$PWD/tests/Relaydo.Wayland.Tests/portal.py"
         cd "$dir/Relaydo-$v"
         test -f LICENSE
         test -x Relaydo
@@ -60,13 +61,24 @@ for i in {1..45}; do
         sleep 3
         kill -0 "$pid"
         xwininfo -name Relaydo | grep 'Map State: IsViewable'
+        grep -F 'Remote Desktop: X11; viewer=True; sharing=True; control=True' app.log
         exit 0
     fi
     sleep 1
 done
-tail -n 40 app.log
+grep -F 'Remote Desktop:' app.log || true
 exit 1
 TEST
+        # The Wayland portal provides the permissions. Xvfb only displays the Avalonia window.
+        export XDG_SESSION_TYPE=wayland
+        check xvfb-run -a -s '-screen 0 1280x960x24 -nolisten tcp' dbus-run-session -- \
+            /usr/bin/python3 "$portal" --app "$PWD/Relaydo"
         ;;
-    *) echo "Usage: bash scripts/Test-Linux.sh {wayland|x11|package|updates|launch} [version]" >&2; exit 2 ;;
+    shell)
+        dir=$(mktemp -d)
+        tar -C "$dir" -xzf "release/$archive"
+        check xvfb-run -a -s '-screen 0 1280x960x24 -nolisten tcp -noreset' dbus-run-session -- \
+            /usr/bin/python3 tests/Relaydo.Wayland.Tests/shell.py "$dir/Relaydo-$v/Relaydo"
+        ;;
+    *) echo "Usage: bash scripts/Test-Linux.sh {wayland|x11|package|updates|launch|shell} [version]" >&2; exit 2 ;;
 esac

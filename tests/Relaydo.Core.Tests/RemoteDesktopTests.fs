@@ -892,3 +892,50 @@ let ``portal shares keep selected screens and revocation independent at identica
         Assert.Equal(0,fallback)
         do! service.StopAsync()
     }
+
+// Use the same built-in catalog as AppRuntime. Constructing RemoteDesktopService
+// directly would miss a platform accidentally excluded from plugin registration.
+let private desktopPlugins (dir: TestDirectory) platform =
+    let keys = FileKeyStore(dir.File "keys")
+    let identity = DeviceIdentity.LoadOrCreate keys
+    let peers = PeerStore(dir.File "peers.json", keys)
+    let options = NodeOptions(ListenPort = 0, EnableDiscovery = false, AdvertisedAddresses = Some [Net.IPAddress.Loopback])
+    BuiltInPlugins.start (SettingsStore(dir.File "settings.json")) testLoggerFactory (testLoggerFactory.CreateLogger "Test")
+        identity (fun () -> platform) platform peers options dir.Path (fun () -> dir.File "Downloads")
+
+[<Theory>]
+[<InlineData("Windows", true)>]
+[<InlineData("Android", true)>]
+[<InlineData("Windows", false)>]
+let ``Linux desktop plugin discovers host capabilities in both directions`` (platform: string, linuxCanShare: bool) =
+    task {
+        use linuxDir = new TestDirectory()
+        use peerDir = new TestDirectory()
+        let linux = desktopPlugins linuxDir "Linux"
+        use _linux = { new IAsyncDisposable with member _.DisposeAsync() = ValueTask(linux.StopAsync()) }
+        let peer = desktopPlugins peerDir platform
+        use _peer = { new IAsyncDisposable with member _.DisposeAsync() = ValueTask(peer.StopAsync()) }
+        Assert.True(linux.IsActive "remote-desktop")
+        Assert.False(linux.IsActive "clipboard")
+        Assert.True(peer.IsActive "clipboard")
+        let attach (plugins: PluginHost) canShare =
+            let node = plugins.TryGet<Node>("devices").Value
+            let service = plugins.TryGet<RemoteDesktopService>("remote-desktop").Value
+            if canShare then
+                service.EnableControl((fun request -> request.Stop()), (fun () -> failwith "No screen capture during discovery"))
+                service.EnableInvitations(fun request -> request.Stop())
+            node, service
+        let a, client = attach linux linuxCanShare
+        let b, other = attach peer true
+        do! a.StartAsync()
+        do! b.StartAsync()
+        let offer = b.OpenPairingOffer()
+        let! _ = a.PairWithCodeAsync(Net.IPEndPoint(Net.IPAddress.Loopback, b.ListenPort), offer.Code)
+        do! waitUntil "desktop peers online" timeout (fun () -> a.Status b.DeviceId = Online && b.Status a.DeviceId = Online)
+        Assert.True(client.CanView b.DeviceId)
+        Assert.True(client.CanControl b.DeviceId)
+        Assert.Equal(linuxCanShare, other.CanView a.DeviceId)
+        Assert.Equal(linuxCanShare, other.CanControl a.DeviceId)
+        Assert.False(client.UnderControl)
+        Assert.False(other.UnderControl)
+    }
