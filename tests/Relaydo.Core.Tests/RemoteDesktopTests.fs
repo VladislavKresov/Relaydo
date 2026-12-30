@@ -516,3 +516,71 @@ let ``viewers have independent frame windows audio consent and revocation alongs
         do! sharing.StopAsync()
         do! c.Ended.WaitAsync(timeout)
     }
+
+[<Fact>]
+let ``explicit actions request only their scope and continue immediately on approval`` () =
+    task {
+        use dirA = new TestDirectory()
+        use dirB = new TestDirectory()
+        use host = new TestNode(dirA.Path,"Host")
+        use viewer = new TestNode(dirB.Path,"Client")
+        let sharing = RemoteDesktopService(host.Node)
+        let viewing = RemoteDesktopService(viewer.Node)
+        let screens = System.Threading.Channels.Channel.CreateUnbounded<ScreenShare>()
+        let ask share = screens.Writer.TryWrite share |> ignore
+        sharing.EnableControl(ask, fun () -> [|42uy|])
+        sharing.EnableInvitations ask
+        let hostRights = AccessRequests(host.Node,(fun _ -> true),[],Some sharing)
+        let rights = AccessRequests(viewer.Node,(fun _ -> true),[],None)
+        let invitations = System.Threading.Channels.Channel.CreateUnbounded<AccessInvitation>()
+        hostRights.Enable(fun r -> invitations.Writer.TryWrite r |> ignore)
+        do! host.StartAsync()
+        do! viewer.StartAsync()
+        let! _ = pairByCode host viewer
+        let flags () = (host.Node.Peers.TryFind viewer.Id).Value.Permissions
+        do! rights.EnsureAsync(host.Id,"messages")
+        Assert.False(invitations.Reader.TryPeek() |> fst)
+        let access = rights.EnsureAsync(host.Id,"clipboard")
+        let! first = invitations.Reader.ReadAsync().AsTask().WaitAsync(timeout)
+        Assert.False(first.Desktop)
+        Assert.Equal(Permission.defaults,flags())
+        first.Approve(false)
+        do! access
+        do! rights.EnsureAsync(host.Id,"clipboard")
+        Assert.False(invitations.Reader.TryPeek() |> fst)
+        let expected = Permission.defaults ||| Permission.ReadClipboard
+        Assert.Equal(expected,flags())
+        use abort = new CancellationTokenSource(timeout)
+        let cancelled = viewing.ConnectAsync(host.Id,false,ignore,(fun _ -> failwith "No grant"),abort.Token)
+        let! pending = screens.Reader.ReadAsync().AsTask().WaitAsync(timeout)
+        abort.Cancel()
+        let! _ = Assert.ThrowsAnyAsync<OperationCanceledException>(fun () -> cancelled :> Task)
+        do! pending.Ended.WaitAsync(timeout)
+        Assert.False(pending.Approve())
+        Assert.Equal(expected,flags())
+        use ct = new CancellationTokenSource(timeout)
+        let show (frame: DesktopFrame) =
+            Assert.Equal(42uy,frame.Bytes[0])
+            ct.Cancel()
+            Task.CompletedTask
+        let watch = viewing.ConnectAsync(host.Id,false,ignore,show,ct.Token)
+        let! screen = screens.Reader.ReadAsync().AsTask().WaitAsync(timeout)
+        Assert.True(screen.NeedsPermission)
+        Assert.False(screen.AutoApproved)
+        Assert.Equal(expected,flags())
+        Assert.True(screen.Remember())
+        Assert.True(screen.Approve())
+        do! watch
+        do! screen.Ended.WaitAsync(timeout)
+        let granted = expected ||| Permission.RemoteView ||| Permission.AlwaysView
+        Assert.Equal(granted,flags())
+        let control = viewing.ConnectAsync(host.Id,true,ignore,show,CancellationToken.None)
+        let! input = screens.Reader.ReadAsync().AsTask().WaitAsync(timeout)
+        Assert.True(input.NeedsPermission)
+        Assert.False(input.AutoApproved)
+        input.Stop()
+        let! _ = Assert.ThrowsAsync<RpcException>(fun () -> control :> Task)
+        Assert.Equal(granted,flags())
+        do! sharing.StopAsync()
+        do! viewing.StopAsync()
+    }

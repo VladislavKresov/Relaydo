@@ -85,13 +85,10 @@ module internal RemoteDesktopPage =
         let notice = StackPanel(Spacing = 14., Margin = Thickness 22., VerticalAlignment = VerticalAlignment.Center,
                                 HorizontalAlignment = HorizontalAlignment.Center, MaxWidth = 380.)
         let progress = ProgressBar(IsIndeterminate = true, Width = 128., Height = 4.)
-        let message = TextBlock(Text = (if control then "Подтвердите управление на устройстве" else "Подтвердите показ экрана на устройстве"), TextWrapping = TextWrapping.Wrap,
+        let message = TextBlock(Text = (if control then "Запрос управления отправлен" else "Запрос просмотра отправлен"), TextWrapping = TextWrapping.Wrap,
                                 TextAlignment = TextAlignment.Center, Foreground = Brushes.White, FontSize = 17.)
         notice.Children.Add progress
         notice.Children.Add message
-        let request = Button(Content = "Запросить доступ…", HorizontalAlignment = HorizontalAlignment.Center, IsVisible = false)
-        request.Classes.Add "askAccess"
-        notice.Children.Add request
         canvas.Children.Add pan
         canvas.Children.Add surface
         canvas.Children.Add notice
@@ -221,7 +218,6 @@ module internal RemoteDesktopPage =
                         leave.Content <- "Назад"
                         pan.IsVisible <- false
                         notice.IsVisible <- true
-                        request.IsVisible <- peer.CanAsk && frames = 0 && not clock.IsRunning
                         message.Text <- reason
                         progress.IsVisible <- false
                         zoom.IsVisible <- false

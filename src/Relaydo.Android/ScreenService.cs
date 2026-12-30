@@ -50,6 +50,7 @@ public sealed class ScreenService : Service
         if (OperatingSystem.IsAndroidVersionAtLeast(29)) service.SetAudioCapture(() => Active.Audio());
         service.EnableControl(FuncConvert.FromAction<ScreenShare>(Invite),
             FuncConvert.FromFunc<byte[]>(() => Active.Jpeg(1280)));
+        service.EnableInvitations(FuncConvert.FromAction<ScreenShare>(Invite));
         service.SetFullHD(() => Active.Encoder(1920),() => Active.Jpeg(1920));
         service.SetEconomy(() => Active.Encoder(854),() => Active.Jpeg(854));
         service.OpenControlSettings = () =>
@@ -161,6 +162,7 @@ public sealed class ScreenService : Service
                         ? "Устройство увидит весь экран, сможет нажимать кнопки, открывать приложения и вводить текст."
                         : "Будет видно выбранное окно или весь экран. Управление недоступно.";
                     if (request.Audio) warning += " Также будет слышен системный звук. Для этого Android требует разрешение на запись звука. Микрофон не используется.";
+                    if (request.NeedsPermission) warning += " Право сохранится. Без отметки ниже каждый сеанс нужно подтверждать.";
                     var always = AlwaysBox(activity);
                     prompt = new AlertDialog.Builder(activity)
                         .SetTitle(request.Control ? "Разрешить управление телефоном?" : "Показать экран устройства?")!

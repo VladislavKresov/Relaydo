@@ -113,7 +113,8 @@ module RemoteDesktopHost =
                         if share.Control then "Будет виден весь экран. Пользователь сможет управлять мышью и клавиатурой, открывать приложения и менять файлы."
                         else "Будут видны окна и уведомления на основном мониторе. Управление недоступно."
                     let title = if share.Control then "Разрешить управление ПК?" else "Показать основной экран?"
-                    consent window title share.Name share.DeviceId (route + warning + audio) true "Разрешить" close beginShare
+                    let grant = if share.NeedsPermission then "\n\nРазрешение сохранится. Без отметки ниже каждый сеанс нужно подтверждать." else ""
+                    consent window title share.Name share.DeviceId (route + warning + audio + grant) true "Разрешить" close beginShare
                 task {
                     do! share.Ended
                     Dispatcher.UIThread.Post(fun () -> if window.IsVisible then window.Close())
@@ -139,3 +140,4 @@ module RemoteDesktopHost =
         service.SetFullHD(Func<IDesktopEncoder>(WindowsVideo.FullHD),Func<byte[]>(PrimaryScreen.CaptureFullHD))
         service.SetDecoder(Func<int,int,IDesktopDecoder>(fun w h -> WindowsVideo.Decoder(w,h)))
         service.EnableControl(prompt, PrimaryScreen.Capture)
+        service.EnableInvitations(prompt)

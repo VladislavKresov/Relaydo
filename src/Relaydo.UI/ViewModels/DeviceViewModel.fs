@@ -241,6 +241,11 @@ type RemoteActionViewModel(service: AutomationService, deviceId: string, action:
                 this.Notify(nameof this.Running)
                 this.Notify(nameof this.CanStop))
 
+type FunctionAccessViewModel(label: string, request: unit -> Task) =
+    let command = AsyncRelayCommand(Func<Task>(request))
+    member _.Label = label
+    member _.RequestCommand = command
+
 /// The page of one paired device: permissions, chat, sending files, its shared folders.
 type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServices | null, report: string -> unit) as this =
     inherit ViewModelBase()
@@ -269,6 +274,8 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
 
     let grants = runtime.Extensions.Actions |> List.map (fun action -> ActionGrantViewModel(runtime, deviceId, action, report))
     let remoteActions = ObservableCollection<RemoteActionViewModel>()
+    let pendingActions = ObservableCollection<FunctionAccessViewModel>()
+    let mutable missing = Set.empty<string>
     let mutable actionStatus = ""
     let mutable quality = 0
     let mutable listen = false
@@ -277,10 +284,23 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
         AsyncRelayCommand(fun () ->
             task {
                 loadedSession <- node.TryGetSession deviceId
+                pendingActions.Clear()
+                missing <- Set.empty
                 let previous = Seq.toList remoteActions
                 remoteActions.Clear()
                 this.ActionStatus <- "Загрузка…"
                 try
+                    if runtime.Access.Supported deviceId then
+                        let! available = runtime.Access.ListAsync deviceId
+                        missing <- available |> List.map _.Key |> Set.ofList
+                        for item in available do
+                            if item.Key.StartsWith("action:",StringComparison.Ordinal) || item.Key.StartsWith("history:",StringComparison.Ordinal) then
+                                let ask () = this.RequestFeature(item.Key)
+                                pendingActions.Add(FunctionAccessViewModel(item.Label,ask))
+                    this.Notify(nameof this.AskRelay)
+                    this.Notify(nameof this.AskVisibility)
+                    this.Notify(nameof this.CanUpload)
+                    this.Notify(nameof this.AskBrowse)
                     let! actions =
                         match loadedSession |> Option.bind _.PeerInfo with
                         | Some info when not (List.contains "extensions/1" info.Capabilities) -> Task.FromResult []
@@ -289,7 +309,7 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
                         match previous |> List.tryFind (fun vm -> vm.HasLayout && vm.Descriptor = action) with
                         | Some vm -> remoteActions.Add vm
                         | None -> remoteActions.Add(RemoteActionViewModel(runtime.Automations, deviceId, action, actions))
-                    this.ActionStatus <- if actions.IsEmpty && not this.CanViewScreen then "Нет разрешённых действий" else ""
+                    this.ActionStatus <- if actions.IsEmpty && pendingActions.Count = 0 && not this.CanViewScreen then "Нет разрешённых действий" else ""
                 with ex -> this.ActionStatus <- ex.Message
             } :> Task)
 
@@ -313,6 +333,16 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
                 report $"Ошибка: {ex.Message}"
         }
 
+    let ensure key =
+        task {
+            if runtime.Access.Supported deviceId then
+                if missing.Contains key then report "Запрошено разрешение. Ожидаем ответа устройства…"
+                do! runtime.Access.EnsureAsync(deviceId,key)
+                missing <- missing.Remove key
+                this.Notify(nameof this.AskBrowse)
+                this.Notify(nameof this.CanUpload)
+        }
+
     /// What is on screen: rebuilt only when ids or delivery states change.
     let mutable rendered: (Guid * DeliveryState) list = []
 
@@ -324,7 +354,11 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
                 rendered <- current
                 messages.Clear()
                 for m in history do
-                    messages.Add(ChatItemViewModel(m, fun id -> chat.Retry(deviceId, id))))
+                    messages.Add(ChatItemViewModel(m, fun id ->
+                        attempt (fun () -> task {
+                            do! ensure "messages"
+                            chat.Retry(deviceId,id)
+                        }) |> ignore)))
 
     let joinPath (parent: string) (name: string) = if parent = "" then name else parent + "/" + name
 
@@ -367,12 +401,20 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
             this.RemoteBusy <- true
             try
                 try
-                    let! list = (files ()).GetRootsAsync deviceId
+                    let! initial = (files ()).GetRootsAsync deviceId
+                    let! list =
+                        task {
+                            if initial.IsEmpty && runtime.Access.Supported deviceId then
+                                do! ensure "browse"
+                                return! (files ()).GetRootsAsync deviceId
+                            else return initial
+                        }
                     let previous = selectedRoot |> Option.map (fun root -> root.Id)
                     this.SelectedRoot <- null
                     roots.Clear()
                     for r in list do
                         roots.Add r
+                    this.Notify(nameof this.AskBrowse)
                     entries.Clear()
                     this.RemoteMessage <- if list.IsEmpty then "Устройство ничего не раздаёт" else ""
                     this.SelectedRoot <-
@@ -387,22 +429,24 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
                 this.RemoteBusy <- false
         }
 
-    let send () =
-        let text = draft.Trim()
-        match chat with
-        | Some chat when text.Length > 0 ->
-            try
+    let send () : Task =
+        let original = draft
+        let text = original.Trim()
+        attempt (fun () -> task {
+            match chat with
+            | Some chat when text.Length > 0 ->
+                do! ensure "messages"
                 chat.Send(deviceId, text) |> ignore
-                this.Draft <- ""
+                if draft = original then this.Draft <- ""
                 refreshChat ()
-            with ex ->
-                report ex.Message
-        | _ -> ()
+            | _ -> ()
+        })
 
     let sendPaths (paths: string list) : Task =
         attempt (fun () ->
             task {
                 if not paths.IsEmpty then
+                    do! ensure "files"
                     let! _ = (files ()).SendAsync(deviceId, paths)
                     report (
                         if node.Status deviceId = Online then "Отправка началась — см. «Передачи»"
@@ -429,9 +473,14 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
             task {
                 match ui (), selectedRoot with
                 | NonNull services, Some root ->
+                    let target = remotePath
                     let! paths = services.PickFilesAsync $"Загрузить в «{root.Name}»"
                     if not paths.IsEmpty then
-                        let! _ = (files ()).UploadAsync(deviceId, root.Id, remotePath, paths)
+                        do! ensure "write"
+                        let! fresh = (files ()).GetRootsAsync deviceId
+                        if not (fresh |> List.exists (fun r -> r.Id = root.Id && r.Writable)) then
+                            invalidOp "Владелец не разрешил запись в эту папку."
+                        let! _ = (files ()).UploadAsync(deviceId, root.Id, target, paths)
                         report "Загрузка началась — см. «Передачи»"
                 | _ -> ()
             })
@@ -467,6 +516,8 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
                     | Some service ->
                         setClipboard [] "Чтение…" ""
                         try
+                            if missing.Contains "clipboard" then setClipboard [] "Запрошен доступ к буферу обмена…" ""
+                            do! ensure "clipboard"
                             let! parts = service.ReadRemoteAsync deviceId
                             let formats =
                                 parts |> List.map (fun part ->
@@ -499,7 +550,14 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
                     | _ -> ()
                 }))
 
-    let sendCommand = RelayCommand(send)
+    let sendCommand = AsyncRelayCommand(Func<Task>(send))
+    let askRelay = AsyncRelayCommand(fun () -> this.RequestFeature "relay")
+    let askVisibility = AsyncRelayCommand(fun () -> this.RequestFeature "visible")
+    let askBrowse = AsyncRelayCommand(fun () ->
+        attempt (fun () -> task {
+            do! ensure "browse"
+            do! loadRoots ()
+        }))
     let sendFilesCommand = AsyncRelayCommand(fun () -> pickAndSend false)
     let sendFolderCommand = AsyncRelayCommand(fun () -> pickAndSend true)
     let loadRootsCommand = AsyncRelayCommand(fun () -> loadRoots ())
@@ -549,8 +607,22 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
     member this.ControlLabel = if this.IsPhoneHost then "Запросить управление Android" else "Запросить управление ПК"
     member _.HasControlSettings = runtime.RemoteDesktop |> Option.exists (fun s -> not (isNull s.OpenControlSettings))
     member _.SupportsFullHD = runtime.RemoteDesktop |> Option.exists (fun s -> s.CanFullHD deviceId)
-    member _.Access = runtime.Access
-    member _.CanAsk = runtime.Access.Supported deviceId
+    member _.PendingActions = pendingActions
+    member _.AskRelay = missing.Contains "relay" && runtime.Plugins.IsActive "relay"
+    member _.AskVisibility = missing.Contains "visible" && runtime.Plugins.IsActive "relay"
+    member _.AskBrowse = missing.Contains "browse" && roots.Count > 0
+    member _.AskRelayCommand = askRelay
+    member _.AskVisibilityCommand = askVisibility
+    member _.AskBrowseCommand = askBrowse
+    member private _.RequestFeature(key: string) : Task =
+        task {
+            this.ActionStatus <- "Ожидаем решения владельца…"
+            try
+                do! ensure key
+                if not refreshActions.IsRunning then do! refreshActions.ExecuteAsync null
+                this.ActionStatus <- "Доступ получен"
+            with ex -> this.ActionStatus <- ex.Message
+        }
     member _.CanListen = runtime.RemoteDesktop |> Option.exists (fun s -> s.CanListen deviceId)
     member _.CanHostAudio = runtime.RemoteDesktop |> Option.exists _.CanHostAudio
     member _.Listen
@@ -683,7 +755,7 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
         with get () = remoteBusy
         and set v = this.SetProperty(&remoteBusy, v) |> ignore
 
-    member _.CanUpload = selectedRoot |> Option.exists (fun r -> r.Writable)
+    member _.CanUpload = selectedRoot |> Option.exists (fun r -> r.Writable || missing.Contains "write")
     member _.HasRoot = selectedRoot.IsSome
     member _.LoadRootsCommand = loadRootsCommand
     member _.RefreshDirectoryCommand = refreshDirectoryCommand
@@ -721,7 +793,6 @@ type DeviceViewModel(runtime: AppRuntime, deviceId: string, ui: unit -> IUiServi
         for remote in remoteActions do remote.Refresh()
         this.Notify(nameof this.AllowMessages)
         this.Notify(nameof this.AllowClipboard)
-        this.Notify(nameof this.CanAsk)
         this.Notify(nameof this.CanListen)
         this.Notify(nameof this.AllowAudio)
         this.Notify(nameof this.AlwaysView)

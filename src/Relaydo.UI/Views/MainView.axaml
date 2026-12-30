@@ -349,8 +349,6 @@
                                 <Border x:Name="ActionCard" Classes="card">
                                     <StackPanel Spacing="8">
                                         <TextBlock Text="Приложения и команды" FontWeight="SemiBold" />
-                                        <Button Classes="askAccess" Content="Запросить доступ…" IsVisible="{Binding CanAsk}"
-                                                HorizontalAlignment="Stretch" IsEnabled="{Binding IsOnline}" />
                                         <Button Classes="viewScreen accent" IsVisible="{Binding CanViewScreen}"
                                                 IsEnabled="{Binding IsOnline}" HorizontalAlignment="Stretch"
                                                 HorizontalContentAlignment="Stretch" Padding="16,12">
@@ -374,6 +372,18 @@
                                         <Button Content="{OnPlatform Default='Обновить список', Android=Обновить}" Command="{Binding RefreshActionsCommand}" IsEnabled="{Binding IsOnline}" />
                                         <TextBlock Text="{Binding ActionStatus}" Classes="muted" TextWrapping="Wrap"
                                                    IsVisible="{Binding ActionStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                        <ItemsControl ItemsSource="{Binding PendingActions}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:FunctionAccessViewModel">
+                                                    <Button Command="{Binding RequestCommand}" HorizontalAlignment="Stretch" Margin="0,3" HorizontalContentAlignment="Stretch">
+                                                        <StackPanel>
+                                                            <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                                                            <TextBlock Text="Запросить доступ" Classes="muted" FontSize="12" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
                                         <ItemsControl ItemsSource="{Binding RemoteActions}">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="vm:RemoteActionViewModel">
@@ -440,6 +450,7 @@
                                             <TextBlock Text="Папки устройства" FontWeight="SemiBold" VerticalAlignment="Center" />
                                             <Button Grid.Column="1" Content="Обновить" Command="{Binding LoadRootsCommand}" />
                                         </Grid>
+                                        <Button IsVisible="{Binding AskBrowse}" Command="{Binding AskBrowseCommand}" Content="Запросить доступ к остальным общим папкам" />
                                         <ComboBox ItemsSource="{Binding Roots}" SelectedItem="{Binding SelectedRoot}"
                                                   HorizontalAlignment="Stretch" PlaceholderText="Нажмите «Обновить»">
                                             <ComboBox.ItemTemplate>
@@ -533,6 +544,12 @@
 
                                 <Border Classes="card" IsVisible="{Binding HasRelay}">
                                     <StackPanel Spacing="6">
+                                        <Button IsVisible="{Binding AskRelay}" Command="{Binding AskRelayCommand}" HorizontalAlignment="Stretch">
+                                            <TextBlock Text="Запросить подключение через это устройство" TextWrapping="Wrap" />
+                                        </Button>
+                                        <Button IsVisible="{Binding AskVisibility}" Command="{Binding AskVisibilityCommand}" HorizontalAlignment="Stretch">
+                                            <TextBlock Text="Запросить показ этого устройства моим соседям" TextWrapping="Wrap" />
+                                        </Button>
                                         <TextBlock Text="Публикация через это устройство" FontWeight="SemiBold" />
                                         <CheckBox Content="Показывать это устройство соседям" IsChecked="{Binding ShareViaRelay}" />
                                         <TextBlock Text="Его увидят устройства, которым вы разрешили подключаться через этот компьютер." Classes="muted" TextWrapping="Wrap" />

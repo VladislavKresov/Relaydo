@@ -25,7 +25,6 @@
     <Compile Include="Views\ReplyMarkup.fs" />
     <Compile Include="Views\ExtensionPage.fs" />
     <Compile Include="Views\DesktopGestures.fs" />
-    <Compile Include="Views\AccessPage.fs" />
     <Compile Include="Views\RemoteDesktopPage.fs" />
     <Compile Include="Views\MainView.axaml.fs" />
     <Compile Include="Views\MainWindow.axaml.fs" />

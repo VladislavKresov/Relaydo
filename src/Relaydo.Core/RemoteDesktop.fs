@@ -203,7 +203,7 @@ type internal FrameWindow() =
 
 /// A one-time invitation on the host. The UI keeps its indicator open until Ended.
 [<Sealed>]
-type ScreenShare internal (context: RpcContext, id: Guid, control: bool, fullHD: bool, audio: bool, autoApproved: bool, remember: unit -> bool) =
+type ScreenShare internal (context: RpcContext, id: Guid, control: bool, fullHD: bool, audio: bool, autoApproved: bool, required: Permission, authorize: bool -> bool) =
     let decision = TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously)
     let ended = TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
     let mutable lastRequest = Environment.TickCount64
@@ -211,9 +211,15 @@ type ScreenShare internal (context: RpcContext, id: Guid, control: bool, fullHD:
     let mutable input: IDesktopInput option = None
     let mutable sound: DesktopAudio option = None
     let mutable reading = 0
+    let mutable remember = false
     member _.Audio = audio
     member _.AutoApproved = autoApproved
-    member _.Remember() = not ended.Task.IsCompleted && remember()
+    member _.NeedsPermission = not (Permission.has required context.Peer.Permissions)
+    member internal _.Required = required
+    member internal _.Initial = required &&& context.Peer.Permissions
+    member _.Remember() =
+        remember <- true
+        not ended.Task.IsCompleted
     member internal _.ReadAudio(factory, token) =
         task {
             if Interlocked.CompareExchange(&reading,1,0) <> 0 then invalidOp "Запрос звука уже выполняется"
@@ -234,13 +240,14 @@ type ScreenShare internal (context: RpcContext, id: Guid, control: bool, fullHD:
     member _.Relayed = context.Session.IsRelayed
     member _.Ended = ended.Task
     member _.Approve() =
-        if control then false
-        else
-            Volatile.Write(&lastRequest, Environment.TickCount64)
-            decision.TrySetResult true
+        lock inputLock (fun () ->
+            if control || ended.Task.IsCompleted || decision.Task.IsCompleted || not (authorize remember) then false
+            else
+                Volatile.Write(&lastRequest, Environment.TickCount64)
+                decision.TrySetResult true)
     member _.ApproveControl(adapter: IDesktopInput) =
         lock inputLock (fun () ->
-            if not control || ended.Task.IsCompleted || decision.Task.IsCompleted then
+            if not control || ended.Task.IsCompleted || decision.Task.IsCompleted || not (authorize remember) then
                 adapter.Dispose()
                 false
             else
@@ -306,13 +313,8 @@ type RemoteDesktopService(node: Node) =
         | Some session, Some peer ->
             obj.ReferenceEquals(session, share.Session) && not session.IsClosed &&
             not peer.RevokedByPeer && peer.PairedAt = share.Pairing &&
-            Permission.has Permission.RemoteView peer.Permissions &&
-            (not share.Control || Permission.has Permission.RemoteControl peer.Permissions) &&
-            (not share.Audio || Permission.has Permission.RemoteAudio peer.Permissions) &&
-            (not share.AutoApproved ||
-                (Permission.has Permission.AlwaysView peer.Permissions &&
-                 (not share.Control || Permission.has Permission.AlwaysControl peer.Permissions) &&
-                 (not share.Audio || Permission.has Permission.AlwaysAudio peer.Permissions)))
+            Permission.has (if share.Decision.IsCompleted then share.Required else share.Initial) peer.Permissions &&
+            (not share.AutoApproved || Permission.has (Permission.remember share.Required) peer.Permissions)
         | _ -> false
 
     let check (share: ScreenShare) =
@@ -339,7 +341,7 @@ type RemoteDesktopService(node: Node) =
                 lock gate (fun () -> shares.Remove share |> ignore)
         }
 
-    let start control (prompt: ScreenShare -> unit) (ctx: RpcContext) (payload: byte[]) =
+    let start contextual control (prompt: ScreenShare -> unit) (ctx: RpcContext) (payload: byte[]) =
         task {
             // Legacy viewers always send just a GUID and must never receive larger frames.
             let flags = if payload.Length = 17 then payload[16] else 0uy
@@ -352,20 +354,24 @@ type RemoteDesktopService(node: Node) =
                 (if control then Permission.RemoteControl else Permission.None) |||
                 (if audio then Permission.RemoteAudio else Permission.None)
             let trust = Permission.remember required
-            let auto = Permission.has trust ctx.Peer.Permissions
-            let remember () =
-                try
-                    match node.TryGetSession ctx.Peer.DeviceId with
-                    | Some session when obj.ReferenceEquals(session,ctx.Session) && not session.IsClosed ->
-                        node.Peers.Update(ctx.Peer.DeviceId, fun peer ->
-                            if peer.PairedAt <> ctx.Peer.PairedAt || peer.RevokedByPeer ||
-                               not (Permission.has required peer.Permissions) then invalidOp "Доступ изменился"
-                            { peer with Permissions = peer.Permissions ||| trust }) |> Option.isSome
-                    | _ -> false
-                with _ -> false
-            let share = ScreenShare(ctx, Guid(payload.AsSpan(0,16)), control, fullHD, audio, auto, remember)
-            if audio && not (Permission.has Permission.RemoteAudio ctx.Peer.Permissions) then
-                invalidOp "Нет права на системный звук. Запросите доступ или отключите звук перед подключением."
+            let missing = not (Permission.has required ctx.Peer.Permissions)
+            if missing && not contextual then invalidOp "Нет разрешения на запрошенные функции"
+            let auto = not missing && Permission.has trust ctx.Peer.Permissions
+            let authorize always =
+                if not missing && not always then true
+                else
+                    try
+                        match node.TryGetSession ctx.Peer.DeviceId with
+                        | Some session when obj.ReferenceEquals(session,ctx.Session) && not session.IsClosed ->
+                            node.Peers.Update(ctx.Peer.DeviceId, fun peer ->
+                                if peer.PairedAt <> ctx.Peer.PairedAt || peer.RevokedByPeer ||
+                                   not (Permission.has (required &&& ctx.Peer.Permissions) peer.Permissions) then
+                                    invalidOp "Доступ изменился"
+                                let additional = if always then required ||| trust else required
+                                { peer with Permissions = peer.Permissions ||| additional }) |> Option.isSome
+                        | _ -> false
+                    with _ -> false
+            let share = ScreenShare(ctx, Guid(payload.AsSpan(0,16)), control, fullHD, audio, auto, required, authorize)
             check share
             lock gate (fun () ->
                 let live = shares |> Seq.filter (fun s -> not s.Ended.IsCompleted) |> Seq.toArray
@@ -584,21 +590,30 @@ type RemoteDesktopService(node: Node) =
     /// Installed only by a platform head with a capture adapter and a visible consent UI.
     member _.EnableSharing(prompt, capture) =
         if hosting then invalidOp "Обработчик просмотра уже установлен"
-        node.RegisterRpc(startMethod, Permission.RemoteView, start false prompt)
+        node.RegisterRpc(startMethod, Permission.RemoteView, start false false prompt)
         node.RegisterRpc(streamMethod, Permission.RemoteView, stream capture)
         node.AddCapability "desktop-stream/2"
         node.RegisterRpc(nextMethod, Permission.RemoteView, next capture)
-        node.RegisterRpc(stopMethod, Permission.RemoteView, stop)
+        // A requester may cancel its own pending invitation before the first grant.
+        node.RegisterRpc(stopMethod, Permission.None, stop)
         node.AddCapability capability
         hosting <- true
 
     member this.EnableControl(prompt, capture) =
         this.EnableSharing(prompt, capture)
         let required = Permission.RemoteControl ||| Permission.RemoteView
-        node.RegisterRpc(controlMethod, required, start true prompt)
+        node.RegisterRpc(controlMethod, required, start false true prompt)
         node.RegisterRpc(InputWire.methodName, required, input)
         node.AddCapability "desktop-control/2"
         controls <- true
+
+    /// Only interactive platform heads may accept requests for missing permissions.
+    /// No stream or input is authorized until the local owner approves this exact scope.
+    member _.EnableInvitations(prompt) =
+        if not controls then invalidOp "Сначала настройте управление"
+        node.RegisterRpc("desktop.v3.view", Permission.None, start true false prompt)
+        node.RegisterRpc("desktop.v3.control", Permission.None, start true true prompt)
+        node.AddCapability "desktop-request/1"
 
     member _.EndSharing() = for share in subscribers() do share.Stop()
 
@@ -627,7 +642,10 @@ type RemoteDesktopService(node: Node) =
                 }
             try
                 try
-                    let methodName = if control then controlMethod else startMethod
+                    let contextual = modern && session.PeerInfo |> Option.exists (fun info -> List.contains "desktop-request/1" info.Capabilities)
+                    let methodName =
+                        if contextual then (if control then "desktop.v3.control" else "desktop.v3.view")
+                        elif control then controlMethod else startMethod
                     let adaptive = modern && this.Adaptive deviceId
                     let large = modern && (adaptive || options.Quality = DesktopQuality.FullHD || options.Quality = DesktopQuality.Auto) && this.CanFullHD deviceId
                     if options.Audio && not (this.CanListen deviceId) then invalidOp "Звук недоступен"
@@ -710,7 +728,7 @@ type RemoteDesktopService(node: Node) =
                             do! display { Bytes = bytes; Width = 0; Height = 0; Reliable = reliable }
                 with :? RpcException as ex when ex.Status = RpcStatus.Forbidden ->
                     let rights = (if control then "просмотр и управление" else "просмотр") + (if options.Audio then " и системный звук" else "")
-                    invalidOp $"Нужно разрешение на {rights}. Запросите доступ или выдайте право в карточке устройства на хосте."
+                    invalidOp $"Нужно разрешение на {rights}. Выдайте право в карточке устройства на хосте."
             finally
                 linked.Cancel()
                 lock gate (fun () -> viewer <- None)

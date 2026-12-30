@@ -29,7 +29,7 @@ type AccessRequests(node: Node, enabled: string -> bool, actions: ExtensionActio
     let mutable prompt: (AccessInvitation -> unit) option = None
     let view = Permission.RemoteView
 
-    let available (peer: PeerRecord) =
+    let catalog () =
         let standard name label permission =
             { Key = name; Label = label }, permission, Set.empty
         [ if enabled "chat" then yield standard "messages" "Присылать сообщения" Permission.Messages
@@ -52,6 +52,9 @@ type AccessRequests(node: Node, enabled: string -> bool, actions: ExtensionActio
               if ExtensionLayout.tryRead action |> Option.bind _.Chat |> Option.isSome then
                   yield { Key = "history:" + action.Key; Label = "Использовать плагин и общую историю чатов • " + action.Title },
                         Permission.None, set [action.Key;action.HistoryKey] ]
+
+    let available (peer: PeerRecord) =
+        catalog ()
         |> List.filter (fun (_, flags, grants) ->
             not (Permission.has flags peer.Permissions && Set.isSubset grants peer.ExtensionGrants))
 
@@ -112,10 +115,21 @@ type AccessRequests(node: Node, enabled: string -> bool, actions: ExtensionActio
                 lock recent (fun () -> active <- false)
         }
 
+    let ensure ctx (bytes: byte[]) =
+        if bytes.Length < 1 || bytes.Length > 512 then invalidOp "Неверный запрос права"
+        let peer = current ctx
+        let key = Encoding.UTF8.GetString bytes
+        match catalog () |> List.tryFind (fun (item,_,_) -> item.Key = key) with
+        | None -> invalidOp "Функция недоступна на устройстве"
+        | Some (_,flags,grants) when Permission.has flags peer.Permissions && Set.isSubset grants peer.ExtensionGrants ->
+            Task.FromResult [|1uy|]
+        | _ -> request ctx bytes
+
     member _.Enable(handler: Action<AccessInvitation>) =
         prompt <- Some handler.Invoke
         node.RegisterRpc(listMethod, Permission.None, list)
         node.RegisterRpc(askMethod, Permission.None, request)
+        node.RegisterRpc("access.v1.ensure", Permission.None, ensure)
         node.AddCapability capability
 
     member _.Supported(deviceId) =
@@ -134,6 +148,14 @@ type AccessRequests(node: Node, enabled: string -> bool, actions: ExtensionActio
                                  yield { Key = item.Key; Label = label }
                              | _ -> () ]
             | _ -> return invalidOp "Неверный список прав"
+        }
+
+    /// Called only on a user gesture, never by discovery, retries or background sync.
+    member this.EnsureAsync(deviceId, key: string) =
+        task {
+            if this.Supported deviceId then
+                let! bytes = node.CallAsync(deviceId,"access.v1.ensure",Encoding.UTF8.GetBytes key, TimeSpan.FromSeconds 50.)
+                if bytes <> [|1uy|] then invalidOp "Запрос отклонён или время ожидания истекло."
         }
 
     member _.RequestAsync(deviceId, key: string) =
