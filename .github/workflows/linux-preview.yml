@@ -24,7 +24,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         with:
-          name: linux-x64
+          name: release-linux-x64
           path: release
       - name: Verify the tested package and release only the Ubuntu build
         env:
@@ -36,8 +36,10 @@ jobs:
           v=${tag#linux-}
           file="Relaydo-$v-linux-x64.tar.gz"
           (cd release && sha256sum -c "$file.sha256")
+          awk '/^# Relaydo / && ++n == 2 { exit } { print }' CHANGELOG.md > notes.md
+          grep -Fq "# Relaydo $v " notes.md
           gh release create "$tag" "release/$file" "release/$file.sha256" --verify-tag --draft --prerelease \
-            --title "Relaydo $v · Ubuntu x86_64" --notes-file docs/LINUX.md
+            --title "Relaydo $v · Ubuntu x86_64" --notes-file notes.md
           api="repos/$GITHUB_REPOSITORY/releases"
           draft=$(gh api "$api?per_page=100" | jq -e --arg tag "$tag" '.[] | select(.tag_name == $tag and .draft and .prerelease)')
           jq -e '.assets | length == 2' <<< "$draft"

@@ -40,6 +40,7 @@
     <Compile Include="DesktopTray.fs" />
     <Compile Include="WindowsDesktop.fs" />
     <Compile Include="RemoteDesktopHost.fs" />
+    <Compile Include="LinuxDependencyControls.fs" />
     <Compile Include="LinuxDesktop.fs" />
     <Compile Include="PackageControls.fs" />
     <Compile Include="Program.fs" />

@@ -1,18 +1,10 @@
 # Relaydo for Ubuntu x86_64
 
-[Download Relaydo 0.3.0](https://github.com/VladislavKresov/Relaydo/releases/tag/v0.3.0) · [Pair your devices](../README.md#pair-your-devices) · [README in Russian](../README.ru.md)
+[Ubuntu preview 0.3.1-alpha.2](https://github.com/VladislavKresov/Relaydo/releases/tag/linux-0.3.1-alpha.2) · [Stable 0.3.0](https://github.com/VladislavKresov/Relaydo/releases/tag/v0.3.0) · [Pair your devices](../README.md#pair-your-devices) · [README in Russian](../README.ru.md)
 
 ## First launch
 
-Download [`Relaydo-0.3.0-linux-x64.tar.gz`](https://github.com/VladislavKresov/Relaydo/releases/download/v0.3.0/Relaydo-0.3.0-linux-x64.tar.gz) from the stable release. Extract it to a permanent folder you can write to, then run `Relaydo`. The archive includes the .NET runtime. Run Relaydo as your regular user.
-
-If you prefer the terminal, run these commands from the folder containing the archive.
-
-```bash
-mkdir -p "$HOME/Applications"
-tar -xzf Relaydo-0.3.0-linux-x64.tar.gz -C "$HOME/Applications"
-"$HOME/Applications/Relaydo-0.3.0/Relaydo"
-```
+For in-app installation of Remote Desktop components, download [`Relaydo-0.3.1-alpha.2-linux-x64.tar.gz`](https://github.com/VladislavKresov/Relaydo/releases/download/linux-0.3.1-alpha.2/Relaydo-0.3.1-alpha.2-linux-x64.tar.gz). Extract it to a permanent folder you can write to, then run `Relaydo` as your regular user. The archive includes the .NET runtime. Continue to [Install dependencies](#install-dependencies).
 
 Relaydo stores your settings and paired devices separately from the executable in `$XDG_DATA_HOME/relaydo` or, by default, `~/.local/share/relaydo`.
 
@@ -40,6 +32,16 @@ You can turn off startup checks or change **Include prereleases** in the same se
 
 ## Remote Desktop
 
+### Install dependencies
+
+Starting with **0.3.1-alpha.2**, you can set up Remote Desktop without a terminal on Ubuntu and compatible APT desktops. If you have an earlier build, enable **Include prereleases** and [check for updates](#updates) or [download the Ubuntu preview](https://github.com/VladislavKresov/Relaydo/releases/tag/linux-0.3.1-alpha.2).
+
+1. Open **Settings → Remote Desktop**. Review the missing packages for your current session. If all packages are present, you can skip installation.
+2. Select **Install dependencies**. Approve the system authentication dialog from polkit. Run Relaydo as your regular user.
+3. Wait for Relaydo to check the packages again. Finish active sessions and select **Restart Relaydo** to load the new components.
+
+Relaydo uses your configured APT repositories. On Wayland it checks PipeWire and the desktop portal for GNOME, KDE or a supported wlroots session. On X11 it checks the libraries for screen capture and input. Both sessions use GStreamer for H.264 and the PulseAudio client library for playback audio. The installer leaves your graphics drivers, active sound server and credential store in place.
+
 ### Connect from Ubuntu
 
 Open **Devices**, choose an online device under **My devices** and select **Overview → Remote desktop**. Choose **Request screen sharing** to watch, or request control to use the keyboard and mouse. Click the remote image to direct input to the other device. Use Relaydo’s on-screen keys for shortcuts that Ubuntu handles locally.
@@ -57,12 +59,7 @@ Keyboard input follows the host’s active layout. When sending text to an X11 h
 
 ### Video and system audio
 
-The stable 0.3.0 build uses JPEG without audio on Ubuntu. The [0.3.1 preview](https://github.com/VladislavKresov/Relaydo/releases/tag/v0.3.1-alpha.1) adds H.264 and playback audio on both Wayland and X11. Install the optional components and restart Relaydo.
-
-```bash
-sudo apt install libpulse0 gstreamer1.0-tools gstreamer1.0-plugins-bad gstreamer1.0-libav
-gst-inspect-1.0 | grep -E 'nvh264enc|vah264enc|vah264lpenc|vaapih264enc|avdec_h264|h264parse'
-```
+The stable 0.3.0 build uses JPEG without audio on Ubuntu. The 0.3.1 preview adds H.264 and playback audio on both Wayland and X11. Use [Install dependencies](#install-dependencies) to add missing components.
 
 - **Video.** The host tries NVIDIA NVENC and VA-API encoders available to the current user. Some older VA-API stacks also require `gstreamer1.0-vaapi`. Encoding depends on the GPU and driver. A listed encoder can still reject the requested size or format. Playback uses `avdec_h264` on Ubuntu. The viewer reports H.264 or JPEG and the actual frame rate. Up to 60 fps is a target, and JPEG remains available without the optional components.
 - **Sound.** Use a running PulseAudio or PipeWire-Pulse session. Enable **Listen to system audio** on the viewer before connecting and approve audio on the host. This shares all audio on the default output at session start, including other apps. There is no microphone fallback. If that output disappears, reconnect after selecting a working output. On a PC with speakers, consider headphones to prevent feedback.
@@ -72,18 +69,7 @@ gst-inspect-1.0 | grep -E 'nvh264enc|vah264enc|vah264lpenc|vaapih264enc|avdec_h2
 
 Open **Settings → Remote Desktop** on Ubuntu. The status shows whether sharing and control are available and identifies missing components. If you see **view only**, the current session can share the screen but cannot accept keyboard and mouse input.
 
-For **GNOME Wayland**, install any missing desktop portal and media components.
-
-```bash
-sudo apt install xdg-desktop-portal xdg-desktop-portal-gnome pipewire gstreamer1.0-pipewire gstreamer1.0-plugins-base
-```
-
-Restart Relaydo after installing packages. If the system dialog still does not appear, sign out of Ubuntu and sign back in to restart the desktop session.
-
-For **X11**, check that you are in an X11 session. The following packages provide X11 capture, cursor, screen saver and input support.
-
-```bash
-sudo apt install libx11-6 libxrandr2 libxfixes3 libxss1 libxtst6 libxkbcommon0 libx11-xcb1 libxcb-shm0
-```
-
-Restart Relaydo and check **Settings → Remote Desktop** again.
+- **No installation button.** Check your Relaydo version. The installer requires a compatible APT desktop and a graphical polkit authentication agent.
+- **Packages still missing.** Check your network connection and available software sources, wait for other system updates to finish, then try again.
+- **No system picker on Wayland.** If the desktop portal has just been installed, sign out and back in to start a fresh desktop session. The portal determines whether remote control is available.
+- **Switched between Wayland and X11.** Open **Settings → Remote Desktop** again to check the components for your new session.

@@ -4,7 +4,9 @@
 
 Relaydo connects trusted Windows PCs, Ubuntu computers and Android devices. Send messages and files, share folders or view and control another device. Devices can connect directly or through a third device running Relaydo. You choose what each device can access.
 
-[Try the 0.3.1 preview](https://github.com/VladislavKresov/Relaydo/releases/tag/v0.3.1-alpha.1) for Ubuntu system audio and hardware H.264, full-screen viewing, a multi-row keyboard, single-app sharing fixes on Android and background notifications on all three platforms. See the [Ubuntu media setup guide](docs/LINUX.md#video-and-system-audio).
+[Ubuntu preview 0.3.1-alpha.2](https://github.com/VladislavKresov/Relaydo/releases/tag/linux-0.3.1-alpha.2) can install missing screen sharing, input, video and audio packages from **Settings → Remote Desktop → Install dependencies**. Review the list, approve the system prompt and select **Restart Relaydo**. See the [Ubuntu setup guide](docs/LINUX.md#install-dependencies).
+
+The [0.3.1-alpha.1 preview for all three platforms](https://github.com/VladislavKresov/Relaydo/releases/tag/v0.3.1-alpha.1) introduced Ubuntu system audio and hardware H.264, full-screen viewing, a multi-row keyboard, single-app sharing fixes on Android and background notifications.
 
 ## Download Relaydo 0.3.0
 

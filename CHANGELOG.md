@@ -1,3 +1,13 @@
+# Relaydo 0.3.1-alpha.2 for Ubuntu x86_64
+
+Install missing Remote Desktop components directly from Relaydo. This Linux preview covers screen sharing, input, video and system audio on Ubuntu and compatible APT desktops.
+
+1. Open **Settings → Remote Desktop**. Review the missing packages for your current Wayland or X11 session.
+2. Select **Install dependencies** and approve the system prompt. Relaydo checks the packages again when installation finishes.
+3. Select **Restart Relaydo** to load the new components.
+
+[Download the portable archive](https://github.com/VladislavKresov/Relaydo/releases/download/linux-0.3.1-alpha.2/Relaydo-0.3.1-alpha.2-linux-x64.tar.gz) or enable **Include prereleases** and check for updates. See the [Ubuntu setup guide](https://github.com/VladislavKresov/Relaydo/blob/linux-0.3.1-alpha.2/docs/LINUX.md#install-dependencies) for requirements and troubleshooting.
+
 # Relaydo 0.3.1-alpha.1
 
 This prerelease adds system audio and hardware video encoding on Ubuntu, full-screen viewing and device notifications on Windows, Ubuntu and Android.

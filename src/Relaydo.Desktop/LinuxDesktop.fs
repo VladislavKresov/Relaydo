@@ -152,7 +152,7 @@ module internal LinuxDesktop =
         body.Children.Add status
         window.AddDesktopTools(card body)
 
-    let addSharing (window: MainWindow) (desktop: RemoteDesktopService option) =
+    let addSharing (window: MainWindow) (desktop: RemoteDesktopService option) restart =
         let body = StackPanel(Spacing = 8.)
         body.Children.Add(heading "Удалённый рабочий стол" "Remote Desktop")
         let wayland = RemoteDesktopHost.isWayland ()
@@ -169,13 +169,13 @@ module internal LinuxDesktop =
                 else
                     match WaylandDesktop.Status with
                     | WaylandStatus.MediaUnavailable ->
-                        label "Wayland · недоступен видеозахват. Проверьте gstreamer1.0-pipewire и gstreamer1.0-plugins-base, затем перезапустите Relaydo."
-                              "Wayland · video capture unavailable. Check gstreamer1.0-pipewire and gstreamer1.0-plugins-base, then restart Relaydo."
+                        label "Wayland · видеозахват недоступен. Проверьте зависимости ниже."
+                              "Wayland · video capture unavailable. Check the dependencies below."
                     | WaylandStatus.NoMonitor ->
                         label "Wayland · системный портал не поддерживает показ монитора." "Wayland · the desktop portal cannot share a monitor."
                     | _ ->
-                        label "Wayland · системный портал ScreenCast не ответил. Проверьте xdg-desktop-portal и портал вашей среды, затем перезапустите Relaydo."
-                              "Wayland · the ScreenCast portal did not respond. Check xdg-desktop-portal and the portal for your desktop environment, then restart Relaydo."
+                        label "Wayland · портал ScreenCast не ответил. Если пакеты уже установлены, выйдите из сеанса и войдите снова."
+                              "Wayland · the ScreenCast portal did not respond. If the packages are installed, sign out and back in."
             | Some service when not service.CanHostControl ->
                 label "Для этого экрана доступен только просмотр. Управление мышью и клавиатурой в этом сеансе недоступно."
                       "This screen is view only. Mouse and keyboard control is unavailable in this session."
@@ -187,4 +187,5 @@ module internal LinuxDesktop =
                       "X11 · you can share your main screen and allow remote control. Manage permissions on the device page."
         hint.Classes.Add "muted"
         body.Children.Add hint
+        LinuxDependencyControls.attach window body wayland desktop restart
         window.AddDesktopTools(card body)

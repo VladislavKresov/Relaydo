@@ -111,7 +111,11 @@ module Program =
             App.ConfigureDesktopWindow <- Action<_>(fun window ->
                 PackageControls.attach window packages
                 let close = LinuxDesktop.attach window runtime.Settings instance
-                LinuxDesktop.addSharing window runtime.RemoteDesktop
+                let restart =
+                    processPath
+                    |> Option.filter (fun path -> Path.GetFileName(path) <> "dotnet")
+                    |> Option.map (fun path -> fun () -> restartPath <- Some path; close ())
+                LinuxDesktop.addSharing window runtime.RemoteDesktop restart
                 runtime.RemoteDesktop |> Option.iter (fun service ->
                     window.Closed.Add(fun _ -> service.EndSharing(); service.EndViewing())
                     window.PropertyChanged.Add(fun change ->
