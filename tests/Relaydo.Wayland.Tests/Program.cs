@@ -5,6 +5,35 @@ using Relaydo.Core;
 using Relaydo.Platform.Desktop.Linux;
 using SkiaSharp;
 
+if (OperatingSystem.IsLinux() && args is ["--notifications"] &&
+    Environment.GetEnvironmentVariable("RELAYDO_PRIVATE_NOTIFICATIONS") == "1")
+{
+    using var notifications = new LinuxNotifications();
+    int activated = 0;
+    async Task Expect(string text)
+    {
+        if (await Console.In.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(7)) != text)
+            throw new InvalidDataException($"Missing notification event: {text}");
+    }
+
+    var message = new AppNotification("message", NotificationKind.Message, "test", "<PC & phone>", false, null);
+    notifications.Show(message, "Message", "Open", () => System.Threading.Interlocked.Increment(ref activated));
+    await Expect("message-closed");
+    if (System.Threading.Volatile.Read(ref activated) != 1)
+        throw new InvalidDataException("Default action did not activate the message exactly once.");
+
+    var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    var request = new AppNotification("access", NotificationKind.Access, "test", "Laptop", false, ended.Task);
+    notifications.Show(request, "Access", "Open", () => System.Threading.Interlocked.Increment(ref activated));
+    await Expect("request-shown");
+    ended.SetResult();
+    await Expect("request-closed");
+    if (System.Threading.Volatile.Read(ref activated) != 1)
+        throw new InvalidDataException("An expired request activated the app.");
+    Console.WriteLine("Passed Linux notification action and request withdrawal on a private D-Bus.");
+    return;
+}
+
 if (!OperatingSystem.IsLinux() || Environment.GetEnvironmentVariable("RELAYDO_PRIVATE_PORTAL") != "1")
     throw new InvalidOperationException("Run through tests/Relaydo.Wayland.Tests/run.sh.");
 if (!WaylandDesktop.IsAvailable || !WaylandDesktop.CanControl)

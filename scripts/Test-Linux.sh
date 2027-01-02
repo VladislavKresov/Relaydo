@@ -22,6 +22,8 @@ archive="Relaydo-$v-linux-x64.tar.gz"
 case "${1:-}" in
     wayland)
         check bash tests/Relaydo.Wayland.Tests/run.sh
+        check dbus-run-session -- /usr/bin/python3 -B tests/Relaydo.Wayland.Tests/notifications.py \
+            tests/Relaydo.Wayland.Tests/bin/Release/net10.0/Relaydo.Wayland.Tests.dll
         ;;
     x11)
         unset WAYLAND_DISPLAY

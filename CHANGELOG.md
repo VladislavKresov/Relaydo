@@ -1,27 +1,31 @@
-# Relaydo 0.3.0
+# Relaydo 0.3.1-alpha.1
 
-Relaydo connects trusted computers and phones for remote desktop access, file sharing, messaging and app access. This stable release brings Windows, Ubuntu and Android to the same version.
+This prerelease adds system audio and hardware video encoding on Ubuntu, full-screen viewing and device notifications on Windows, Ubuntu and Android.
 
 ## Downloads
 
 | Platform | Package | Getting started |
 | --- | --- | --- |
-| Windows x64 | [Portable ZIP](https://github.com/VladislavKresov/Relaydo/releases/download/v0.3.0/Relaydo-0.3.0-win-x64.zip) | Extract the archive and run `Relaydo.exe`. |
-| Ubuntu x86_64 | [Portable tar.gz](https://github.com/VladislavKresov/Relaydo/releases/download/v0.3.0/Relaydo-0.3.0-linux-x64.tar.gz) | Extract to a writable folder and run `Relaydo`. |
-| Android ARM64 and x86_64 | [Signed APK](https://github.com/VladislavKresov/Relaydo/releases/download/v0.3.0/Relaydo-0.3.0-android.apk) | Open the APK and confirm installation in Android. |
+| Windows x64 | [Portable ZIP](https://github.com/VladislavKresov/Relaydo/releases/download/v0.3.1-alpha.1/Relaydo-0.3.1-alpha.1-win-x64.zip) | Extract the archive and run `Relaydo.exe`. |
+| Ubuntu x86_64 | [Portable tar.gz](https://github.com/VladislavKresov/Relaydo/releases/download/v0.3.1-alpha.1/Relaydo-0.3.1-alpha.1-linux-x64.tar.gz) | Extract to a writable folder and run `Relaydo`. |
+| Android ARM64 and x86_64 | [Signed APK](https://github.com/VladislavKresov/Relaydo/releases/download/v0.3.1-alpha.1/Relaydo-0.3.1-alpha.1-android.apk) | Open the APK and confirm installation in Android. |
 
 Both desktop packages include the .NET runtime. Each download has a matching SHA-256 checksum in **Assets**.
 
-## What's new
+## Remote Desktop
 
-- **Ubuntu desktop integration.** Relaydo now shows its icon in the window, dock and system tray. Opening the shortcut again brings the existing window to the front. Each profile still runs independently.
-- **Tray controls.** Minimize or close the Ubuntu window to keep Relaydo connected. Use **Open Relaydo** or **Quit** in the tray menu. Change this behavior in **Settings**. If the desktop has no tray, closing the window exits Relaydo.
-- **Remote Desktop.** Ubuntu can request a session and share its own screen with paired devices. This fixes missing controls in Linux alpha.18. Ubuntu supports Wayland and X11, with separate permissions for viewing and input. The system picker on Wayland asks for approval for each session.
-- **Devices and apps.** Find nearby devices and devices shared through a trusted peer in one list. Launch local and remote apps from the Apps tab. Manage built-in features and installed extensions in Plugins.
-- **Android.** Enable **Stay connected** to reconnect to paired devices in the background. Nearby discovery pauses while the app runs in the background to reduce battery and network use.
+- **Ubuntu video.** Relaydo tries GStreamer hardware H.264 encoders on NVIDIA and VA-API devices. If the driver or receiver cannot use H.264, the session falls back to JPEG. Check the codec, resolution and frame rate in the viewer. Each Wayland viewer still needs a separate portal selection.
+- **Ubuntu sound.** Enable **Listen to system audio** before connecting. The host shares the playback mix through PulseAudio or PipeWire-Pulse with a separate audio permission. The microphone is never selected. See the [Ubuntu setup guide](https://github.com/VladislavKresov/Relaydo/blob/v0.3.1-alpha.1/docs/LINUX.md#video-and-system-audio).
+- **Full screen.** Use the expand button or **Ctrl + Alt + F11**. The floating controls keep the on-screen keyboard and exit button within reach. Use Back on Android to leave full screen.
+- **Keyboard.** Letters follow the rows of a physical keyboard. Use **Win** to open Start on Windows, or **Win+** followed by a key for a shortcut. **RU** switches the key labels for a Russian keyboard. The remote PC determines its active layout.
+- **Android sharing.** Sharing one app can start after Android switches to it. The capture adjusts when the window changes size. For remote control, share the entire display.
+
+## Notifications and background connections
+
+Messages, pairing requests, access requests and screen sharing invitations can now appear in system notifications while Relaydo is in the background. Opening a notification never grants permission. Message contents stay inside Relaydo.
+
+On Android, allow notifications and turn on **Stay connected** after pairing. Pending requests can wait for you to reopen the app until the request expires. Notifications use your existing Relaydo connection. Force stopping the app ends delivery, and Android may restrict connectivity during deep sleep.
 
 ## Updating
 
-Use **Settings → Check for updates**. Ubuntu alpha.17 requires one manual upgrade. Existing profiles, pairings and preferences are kept. On Ubuntu, create a new shortcut in Settings if you moved the app to a different folder.
-
-Ubuntu hosts currently share JPEG video up to Full HD without system audio. See the [Ubuntu guide](https://github.com/VladislavKresov/Relaydo/blob/v0.3.0/docs/LINUX.md) for screen sharing requirements.
+Enable **Include prereleases** in update settings, then check for updates. The current stable release remains [0.3.0](https://github.com/VladislavKresov/Relaydo/releases/tag/v0.3.0).

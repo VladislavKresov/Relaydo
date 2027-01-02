@@ -53,7 +53,20 @@ You can connect to another device even when Ubuntu cannot share its own screen. 
 3. On **Wayland**, select the monitor in the system dialog. For control, allow both keyboard and pointer access. Each viewer needs a separate system confirmation, even when Relaydo remembers your approval. On **X11**, Relaydo shares the primary monitor.
 4. To end sharing, select **Stop** on the host’s sharing indicator. To review or revoke permissions, open the requesting device’s card on Ubuntu and select **Access**.
 
-Linux sessions use JPEG up to Full HD without audio. Keyboard input follows the host’s active layout. When sending text to an X11 host, the characters must be available in that layout.
+Keyboard input follows the host’s active layout. When sending text to an X11 host, the characters must be available in that layout. In the 0.3.1 preview, select **Win** on the on-screen keyboard to open Start on Windows or **Win+** to prepare a shortcut. Toggle full screen with **Ctrl + Alt + F11**.
+
+### Video and system audio
+
+The stable 0.3.0 build uses JPEG without audio on Ubuntu. The [0.3.1 preview](https://github.com/VladislavKresov/Relaydo/releases/tag/v0.3.1-alpha.1) adds H.264 and playback audio on both Wayland and X11. Install the optional components and restart Relaydo.
+
+```bash
+sudo apt install libpulse0 gstreamer1.0-tools gstreamer1.0-plugins-bad gstreamer1.0-libav
+gst-inspect-1.0 | grep -E 'nvh264enc|vah264enc|vah264lpenc|vaapih264enc|avdec_h264|h264parse'
+```
+
+- **Video.** The host tries NVIDIA NVENC and VA-API encoders available to the current user. Some older VA-API stacks also require `gstreamer1.0-vaapi`. Encoding depends on the GPU and driver. A listed encoder can still reject the requested size or format. Playback uses `avdec_h264` on Ubuntu. The viewer reports H.264 or JPEG and the actual frame rate. Up to 60 fps is a target, and JPEG remains available without the optional components.
+- **Sound.** Use a running PulseAudio or PipeWire-Pulse session. Enable **Listen to system audio** on the viewer before connecting and approve audio on the host. This shares all audio on the default output at session start, including other apps. There is no microphone fallback. If that output disappears, reconnect after selecting a working output. On a PC with speakers, consider headphones to prevent feedback.
+- **Privacy.** Every Wayland connection has its own portal selection, encoder and frame history. System notifications are delivered by the desktop notification service while Relaydo is running in the background. Selecting one opens Relaydo. Permission decisions stay inside the app.
 
 ### Check screen sharing availability
 
