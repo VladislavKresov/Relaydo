@@ -59,7 +59,7 @@ jobs:
       - name: Verify tray, icon, shortcut activation and desktop fallback
         if: ${{ !cancelled() }}
         run: bash scripts/Test-Linux.sh shell "$version"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-linux-x64
           path: release/
