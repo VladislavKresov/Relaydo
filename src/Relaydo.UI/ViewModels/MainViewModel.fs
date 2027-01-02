@@ -387,7 +387,7 @@ type MainViewModel(runtime: AppRuntime option) as this =
                             && match selectedDevice with
                                | null -> false
                                | d -> d.DeviceId = m.PeerId
-                        if not viewing then
+                        if BackgroundMode.Visible && not viewing then
                             let text = if m.Text.Length > 120 then m.Text.Substring(0, 120) + "…" else m.Text
                             notify (peerName rt m.PeerId) text)))
             rt.Transfers |> Option.iter (fun files ->

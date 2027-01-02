@@ -33,7 +33,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends xvfb xauth x11-utils python3-xlib xdotool openbox wmctrl libglib2.0-bin desktop-file-utils libx11-6 libxss1 libxtst6 \
             libxrandr2 libxfixes3 libxkbcommon0 libx11-xcb1 libxcb-shm0 libfontconfig1 \
             dbus-daemon python3-gi gir1.2-glib-2.0 pipewire pipewire-bin wireplumber \
-            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire
+            gstreamer1.0-tools gstreamer1.0-plugins-base gstreamer1.0-pipewire \
+            gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav pulseaudio pulseaudio-utils
       - name: Check Wayland consent, capture, input and revocation on a private bus
         run: bash scripts/Test-Linux.sh wayland
       - name: Test X11 and input on an isolated Xvfb server

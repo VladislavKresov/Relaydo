@@ -464,6 +464,9 @@ let ``permission requests are restricted to missing local rights and exact plugi
         sharing.EnableControl(ignore,fun () -> [|1uy|])
         let action = { Id = "demo"; Title = "Demo"; Revision = "v4"; Example = ""; Mode = "call"; Choices = ""; Ui = ""; Shared = false }
         let service = AccessRequests(host.Node, ((<>) "clipboard"),[action],Some sharing)
+        let alerts = AppNotifications(host.Node, service, None, Some sharing)
+        let notices = ResizeArray<AppNotification>()
+        alerts.Received.Add notices.Add
         let client = AccessRequests(viewer.Node, (fun _ -> false),[],None)
         let prompts = System.Threading.Channels.Channel.CreateUnbounded<AccessInvitation>()
         service.Enable(fun r -> prompts.Writer.TryWrite r |> ignore)
@@ -481,6 +484,11 @@ let ``permission requests are restricted to missing local rights and exact plugi
         let first = request "view"
         let! allow = next ()
         Assert.True(allow.Desktop)
+        let notice = Assert.Single notices
+        Assert.Equal(NotificationKind.Access,notice.Kind)
+        Assert.Same(allow.Ended,notice.Ended)
+        alerts.Open(notice.Kind,notice.DeviceId)
+        Assert.False(allow.Ended.IsCompleted)
         let! _ = Assert.ThrowsAsync<RpcException>(fun () -> request "relay" :> Task)
         allow.Approve(true)
         let! ok = first
@@ -845,8 +853,10 @@ let ``only negotiated frame requests can use the extended window`` () =
         w.Advance()
     }
 
-[<Fact>]
-let ``portal shares keep selected screens and revocation independent at identical quality`` () =
+[<Theory>]
+[<InlineData(false)>]
+[<InlineData(true)>]
+let ``portal shares keep selected screens and revocation independent at identical quality`` (avc: bool) =
     task {
         use home = new TestDirectory()
         use firstDir = new TestDirectory()
@@ -861,7 +871,15 @@ let ``portal shares keep selected screens and revocation independent at identica
             let first = share.DeviceId = a.Id
             let capture profile = [| (if first then 11uy else 22uy); profile |]
             let check () = if first && revoked then invalidOp "portal closed"
-            share.SetPrivateCapture(Func<byte,byte[]>(capture), Action(check))
+            let create profile =
+                { new IDesktopEncoder with
+                    member _.Width = 320
+                    member _.Height = 240
+                    member _.Capture() =
+                        Array.append [|0uy;0uy;1uy;103uy;0uy;0uy;1uy;104uy;0uy;0uy;1uy;101uy|] (capture profile)
+                    member _.Dispose() = () }
+            if avc then share.SetPrivateCapture(Func<byte,byte[]>(capture), Action(check), Func<byte,IDesktopEncoder>(create))
+            else share.SetPrivateCapture(Func<byte,byte[]>(capture), Action(check))
             Assert.True(share.Approve())
         service.RequirePrivateCapture()
         service.EnableSharing(approve, fun () -> fallback <- fallback + 1; [|0uy|])
@@ -880,15 +898,18 @@ let ``portal shares keep selected screens and revocation independent at identica
         let! _ = start b idB
         let! one = frame a idA 0uy
         let! two = frame b idB 0uy
-        Assert.Equal<byte>([|0uy;11uy;1uy|], one)
-        Assert.Equal<byte>([|0uy;22uy;1uy|], two)
+        let verify (packet: byte[]) marker =
+            Assert.Equal((if avc then 1uy else 0uy),packet[0])
+            Assert.Equal<byte>([|marker;1uy|], packet[packet.Length-2..])
+        verify one 11uy
+        verify two 22uy
         let legacy = Array.concat [idB; Guid.NewGuid().ToByteArray(); [|1uy|]]
         let! snapshot = b.Node.CallAsync(host.Id,"desktop.v1.next",legacy)
         Assert.Equal<byte>([|22uy;2uy|], snapshot)
         revoked <- true
         let! _ = Assert.ThrowsAsync<RpcException>(fun () -> frame a idA 1uy :> Task)
         let! stillLive = frame b idB 1uy
-        Assert.Equal<byte>([|0uy;22uy;1uy|], stillLive)
+        verify stillLive 22uy
         Assert.Equal(0,fallback)
         do! service.StopAsync()
     }

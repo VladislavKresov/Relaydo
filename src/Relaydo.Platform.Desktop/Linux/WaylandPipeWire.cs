@@ -1,5 +1,5 @@
 using System;
-using System.Runtime.InteropServices;
+using static Relaydo.Platform.Desktop.Linux.GStreamer;
 using Microsoft.Win32.SafeHandles;
 using SkiaSharp;
 
@@ -8,38 +8,12 @@ namespace Relaydo.Platform.Desktop.Linux;
 /// A single appsink owned by one portal session. Never opens a default PipeWire remote.
 internal sealed class WaylandPipeWire : IDisposable
 {
-    private const string Gst = "libgstreamer-1.0.so.0";
-    private const string App = "libgstapp-1.0.so.0";
-    private const string Video = "libgstvideo-1.0.so.0";
-    private const int Playing = 4;
-    private const int Null = 1;
-    private const uint ErrorOrEos = 1 | 2;
-    private const int Read = 1;
     private nint _pipeline, _sink, _bus, _sample;
     private readonly object _gate = new();
     private byte[]? _lastFrame;
     private int _profile;
 
-    internal static bool Probe()
-    {
-        if (gst_init_check(0, 0, out var error) == 0)
-        {
-            if (error != 0) g_error_free(error);
-            return false;
-        }
-        foreach (var library in new[] { Video, App })
-        {
-            if (!NativeLibrary.TryLoad(library, out var handle)) return false;
-            NativeLibrary.Free(handle);
-        }
-        foreach (var plugin in new[] { "pipewiresrc", "videoconvert", "appsink" })
-        {
-            nint element = gst_element_factory_make(plugin, 0);
-            if (element == 0) return false;
-            g_object_unref(element);
-        }
-        return true;
-    }
+    internal static bool Probe() => Available("pipewiresrc", "videoconvert", "appsink");
 
     internal WaylandPipeWire(SafeFileHandle fd, uint node, ulong? serial)
     {
@@ -88,20 +62,35 @@ internal sealed class WaylandPipeWire : IDisposable
         return true;
     }
 
-    internal byte[] Capture(int maxSide, int shortSide)
+    private (int Width, int Height) Dimensions()
+    {
+        if (_sample == 0) throw new InvalidOperationException("No screen frame.");
+        var caps = gst_sample_get_caps(_sample);
+        var info = caps == 0 ? 0 : gst_caps_get_structure(caps, 0);
+        if (info == 0 || gst_structure_get_int(info, "width", out int w) == 0 ||
+            gst_structure_get_int(info, "height", out int h) == 0 ||
+            w is < 1 or > 16384 || h is < 1 or > 16384)
+            throw new InvalidOperationException("Invalid PipeWire frame dimensions.");
+        return (w, h);
+    }
+
+    internal (int Width, int Height) VideoSize(int maxSide, int shortSide)
     {
         lock (_gate)
         {
-            if (_sample == 0) throw new InvalidOperationException("No screen frame.");
-            if (_lastFrame is not null && _profile == maxSide) return _lastFrame;
+            var (w, h) = Dimensions();
+            return LinuxVideo.Size(w, h, maxSide, shortSide);
+        }
+    }
 
-            var caps = gst_sample_get_caps(_sample);
+    internal byte[] Capture(int maxSide, int shortSide, SKPixmap? video = null)
+    {
+        lock (_gate)
+        {
+            if (video == null && _lastFrame is not null && _profile == maxSide) return _lastFrame;
+            var (w, h) = Dimensions();
             var buffer = gst_sample_get_buffer(_sample);
-            var info = caps == 0 ? 0 : gst_caps_get_structure(caps, 0);
-            if (buffer == 0 || info == 0 || gst_structure_get_int(info, "width", out int w) == 0 ||
-                gst_structure_get_int(info, "height", out int h) == 0 ||
-                w is < 1 or > 16384 || h is < 1 or > 16384)
-                throw new InvalidOperationException("Invalid PipeWire frame dimensions.");
+            if (buffer == 0) throw new InvalidOperationException("Missing PipeWire frame buffer.");
 
             // Preserve row padding and offsets supplied by the producer. With no video
             // metadata raw BGRA uses tightly packed rows by GStreamer's default layout.
@@ -130,6 +119,13 @@ internal sealed class WaylandPipeWire : IDisposable
                 var scale = Math.Min(1, Math.Min((double)maxSide / Math.Max(w,h), (double)shortSide / Math.Min(w,h)));
                 var image = new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Opaque);
                 using var source = new SKPixmap(image, pixels, stride);
+                if (video != null)
+                {
+                    if (LinuxVideo.Size(w, h, maxSide, shortSide) != (video.Width, video.Height) ||
+                        !source.ScalePixels(video, new SKSamplingOptions(SKFilterMode.Linear)))
+                        throw new InvalidOperationException("Cannot resize PipeWire video frame.");
+                    return [];
+                }
                 using var bitmap = scale < 1 ? new SKBitmap(image.WithSize(Math.Max(1, (int)(w * scale)), Math.Max(1, (int)(h * scale)))) : null;
                 using var target = bitmap?.PeekPixels();
                 if (target != null && !source.ScalePixels(target, new SKSamplingOptions(SKFilterMode.Linear)))
@@ -167,36 +163,4 @@ internal sealed class WaylandPipeWire : IDisposable
         if (_pipeline != 0) g_object_unref(_pipeline);
         _pipeline = _sink = _bus = 0;
     }
-
-    // Public GstMapInfo layout, including its private and reserved pointer arrays.
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MapInfo
-    {
-        internal nint Memory;
-        internal int Flags;
-        internal nint Data;
-        internal nuint Size, MaxSize;
-        internal nint User0, User1, User2, User3, Reserved0, Reserved1, Reserved2, Reserved3;
-    }
-
-    [DllImport("libgobject-2.0.so.0")] private static extern void g_object_unref(nint obj);
-    [DllImport("libglib-2.0.so.0")] private static extern void g_error_free(nint error);
-    [DllImport(Gst)] private static extern int gst_init_check(nint argc, nint argv, out nint error);
-    [DllImport(Gst)] private static extern nint gst_element_factory_make(string factory, nint name);
-    [DllImport(Gst)] private static extern nint gst_parse_launch(string pipeline, out nint error);
-    [DllImport(Gst)] private static extern nint gst_bin_get_by_name(nint bin, string name);
-    [DllImport(Gst)] private static extern nint gst_element_get_bus(nint pipeline);
-    [DllImport(Gst)] private static extern int gst_element_set_state(nint element, int state);
-    [DllImport(Gst)] private static extern nint gst_bus_pop_filtered(nint bus, uint mask);
-    [DllImport(Gst)] private static extern void gst_mini_object_unref(nint obj);
-    [DllImport(App)] private static extern nint gst_app_sink_try_pull_sample(nint sink, ulong timeoutNs);
-    [DllImport(Gst)] private static extern nint gst_sample_get_caps(nint sample);
-    [DllImport(Gst)] private static extern nint gst_sample_get_buffer(nint sample);
-    [DllImport(Gst)] private static extern nint gst_caps_get_structure(nint caps, uint index);
-    [DllImport(Gst)] private static extern int gst_structure_get_int(nint structure, string name, out int value);
-    [DllImport(Gst)] private static extern int gst_buffer_map(nint buffer, out MapInfo info, int flags);
-    [DllImport(Gst)] private static extern void gst_buffer_unmap(nint buffer, ref MapInfo info);
-    [DllImport(Video)] private static extern nint gst_buffer_get_video_meta(nint buffer);
-    [DllImport(Video)] private static extern int gst_video_meta_map(nint meta, uint plane, out MapInfo map, out nint data, out int stride, int flags);
-    [DllImport(Video)] private static extern int gst_video_meta_unmap(nint meta, uint plane, ref MapInfo map);
 }

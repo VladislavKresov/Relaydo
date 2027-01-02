@@ -28,6 +28,7 @@ internal sealed class ProjectionTexture : IDisposable
     private readonly int program;
     private readonly int[] name = new int[1];
     private bool disposed;
+    private ProjectionSize inputSize;
     internal Surface Input { get; }
 
     private static void Require([System.Diagnostics.CodeAnalysis.DoesNotReturnIf(false)] bool ok)
@@ -110,7 +111,7 @@ internal sealed class ProjectionTexture : IDisposable
                 GL.GlTexParameteri(External,GL.GlTextureWrapT,GL.GlClampToEdge);
                 Require(GL.GlGetError() == GL.GlNoError);
                 texture = new SurfaceTexture(name[0]);
-                texture.SetDefaultBufferSize(width,height);
+                Resize(new(width,height));
                 Input = new Surface(texture);
             }
             finally { Unbind(); }
@@ -120,6 +121,12 @@ internal sealed class ProjectionTexture : IDisposable
 
     private void Unbind() =>
         EGL.EglMakeCurrent(display,EGL.EglNoSurface,EGL.EglNoSurface,EGL.EglNoContext);
+
+    internal void Resize(ProjectionSize size)
+    {
+        texture.SetDefaultBufferSize(size.Width,size.Height);
+        inputSize = size;
+    }
 
     internal void Attach(Surface surface)
     {
@@ -146,7 +153,14 @@ internal sealed class ProjectionTexture : IDisposable
             long timestamp = texture.Timestamp;
             if (timestamp == 0 || timestamp == previous) return previous;
             texture.GetTransformMatrix(transform);
-            GL.GlViewport(0,0,width,height);
+            var viewport = inputSize.Viewport(width,height);
+            if (viewport.width != width || viewport.height != height)
+            {
+                // Buffer contents outside the new viewport might contain a previous frame.
+                GL.GlClearColor(0,0,0,1);
+                GL.GlClear(GL.GlColorBufferBit);
+            }
+            GL.GlViewport(viewport.x,viewport.y,viewport.width,viewport.height);
             GL.GlUniformMatrix4fv(matrix,1,false,transform,0);
             GL.GlDrawArrays(GL.GlTriangleStrip,0,4);
             Require(GL.GlGetError() == GL.GlNoError && EGL.EglSwapBuffers(display,target));

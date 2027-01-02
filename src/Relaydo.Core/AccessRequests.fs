@@ -24,6 +24,7 @@ type AccessInvitation internal (peer: PeerRecord, label: string, desktop: bool) 
 type AccessRequests(node: Node, enabled: string -> bool, actions: ExtensionAction list, desktop: RemoteDesktopService option) =
     let listMethod, askMethod = "access.v1.list", "access.v1.ask"
     let capability = "access/1"
+    let requested = Event<AccessInvitation>()
     let mutable active = false
     let recent = Collections.Generic.Dictionary<string,int64>()
     let mutable prompt: (AccessInvitation -> unit) option = None
@@ -92,6 +93,7 @@ type AccessRequests(node: Node, enabled: string -> bool, actions: ExtensionActio
                 recent[peer.DeviceId] <- now + 5000L)
             try
                 use pause = desktop |> Option.map _.PauseInput() |> Option.toObj
+                requested.Trigger invite
                 prompt.Value invite
                 let! completed = Task.WhenAny(invite.Ended, ctx.Session.Ended, Task.Delay(45000,ctx.CancellationToken))
                 if not (obj.ReferenceEquals(completed,invite.Ended)) then invite.Reject()
@@ -125,6 +127,7 @@ type AccessRequests(node: Node, enabled: string -> bool, actions: ExtensionActio
             Task.FromResult [|1uy|]
         | _ -> request ctx bytes
 
+    member internal _.Requested = requested.Publish
     member _.Enable(handler: Action<AccessInvitation>) =
         prompt <- Some handler.Invoke
         node.RegisterRpc(listMethod, Permission.None, list)

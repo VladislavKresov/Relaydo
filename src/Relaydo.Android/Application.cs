@@ -29,6 +29,7 @@ public class Application : AvaloniaAndroidApplication<App>
             new ILoggerProvider[] { new LogcatLoggerProvider() });
         var runtime = AppRuntime.Initialize(platform);
         BackgroundMode.Register(ConnectedDeviceService.IsEnabled,ConnectedDeviceService.SetEnabled);
+        DeviceNotifications.Attach(this,runtime);
         runtime.Access.Enable(ScreenService.RequestAccess);
         if (runtime.RemoteDesktop is { } desktop) ScreenService.Attach(desktop.Value);
         if (runtime.Clipboard is { } clipboard)

@@ -159,6 +159,7 @@ type Node
     let peerConnected = Event<Session>()
     let peerDisconnected = Event<string>()
     let pairingCompleted = Event<PeerRecord>()
+    let pairingRequested = Event<RelayPairingRequest * Task>()
 
     let mutable server: NetServer | null = null
     let mutable listenPort = 0
@@ -698,6 +699,7 @@ type Node
                 if pairingRequests.Values |> Seq.exists (fun (_, r, _) -> r.DeviceId = deviceId) then
                     invalidOp "Запрос от этого устройства уже ожидает подтверждения"
                 pairingRequests.Add(request.Id, (parent, request, decision)))
+            fire pairingRequested (request, decision.Task :> Task)
             changed ()
             try
                 try
@@ -708,6 +710,7 @@ type Node
                 with :? TimeoutException ->
                     invalidOp "Устройство не ответило на запрос за 60 секунд"
             finally
+                decision.TrySetResult(false) |> ignore
                 lock gate (fun () -> pairingRequests.Remove request.Id |> ignore)
                 changed ()
         }
@@ -1328,6 +1331,7 @@ type Node
             updateAnnouncement ()
             changed ()
 
+    member internal _.PairingRequested = pairingRequested.Publish
     member _.RelayPairingRequests =
         lock gate (fun () -> pairingRequests.Values |> Seq.map (fun (_, request, _) -> request) |> List.ofSeq)
 

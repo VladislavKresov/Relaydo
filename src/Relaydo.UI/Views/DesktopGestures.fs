@@ -42,11 +42,14 @@ module internal DesktopGestures =
             for k in codes do key InputKind.KeyDown k
             for k in List.rev codes do key InputKind.KeyUp k
             for _,toggle in modifiers do toggle.IsChecked <- Nullable false
-        let line () =
+        let keyboard = StackPanel(Spacing = 4.)
+        let special = StackPanel(Spacing = 4.)
+        let tabs = Grid(ColumnDefinitions = ColumnDefinitions("*,Auto"), ColumnSpacing = 4.)
+        let line (parent: Panel) =
             let strip = StackPanel(Orientation = Orientation.Horizontal, Spacing = 6.)
             let view = ScrollViewer(Content = strip, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
                                     HorizontalScrollBarVisibility = ScrollBarVisibility.Auto)
-            tools.Children.Add view
+            parent.Children.Add view
             strip
         let add (strip: StackPanel) (label: string) codes =
             let b = Button(Content = label, Padding = Thickness(12.,6.), MinHeight = 42., MinWidth = 42., HorizontalContentAlignment = HorizontalAlignment.Center)
@@ -69,36 +72,119 @@ module internal DesktopGestures =
         Grid.SetColumn(submit,1)
         row.Children.Add entry
         row.Children.Add submit
-        tools.Children.Add row
-        let system = line ()
+        let system = line tabs
         if phone then
             for label,k in [tr "Назад" "Back",27; tr "Домой" "Home",36; tr "Недавние" "Recents",93
                             tr "Уведомления" "Notifications",112; tr "Настройки" "Settings",113] do
                 add system label [k]
         else
             let meta = if linuxHost then "Super" else "Win"
-            for label,k in ["Ctrl",162; "Alt",164; "Shift",160; meta,91] do
+            // Keep a single Super press in reach without scrolling on narrow phones.
+            // A separate sticky modifier builds chords without opening Start first.
+            let start = Button(Content = meta, Padding = Thickness(10.,6.), MinHeight = 42., MinWidth = 48.,
+                               HorizontalContentAlignment = HorizontalAlignment.Center)
+            ToolTip.SetTip(start, if linuxHost then tr "Обзор" "Overview" else tr "Открыть меню Пуск" "Open Start")
+            start.Click.Add(fun _ ->
+                for _,toggle in modifiers do toggle.IsChecked <- Nullable false
+                chord [91])
+            system.Children.Add start
+            for label,k in [meta + "+",91; "Ctrl",162; "Alt",164; "Shift",160] do
                 let t = ToggleButton(Content = label, Padding = Thickness(12.,6.), MinHeight = 42., MinWidth = 42., HorizontalContentAlignment = HorizontalAlignment.Center)
                 modifiers.Add(k,t)
                 system.Children.Add t
-            add system (if linuxHost then tr "Обзор" "Overview" else tr "Пуск" "Start") [91]
             let extra = if linuxHost then "Ctrl+Alt+T",[162;164;84] else "Ctrl+Shift+Esc",[162;160;27]
             for label,keys in ["Alt+Tab",[164;9]; meta + "+D",[91;68]; meta + "+E",[91;69]; "Alt+F4",[164;115]
                                extra; "Ctrl+C",[162;67]; "Ctrl+V",[162;86]] do
                 add system label keys
-        let nav = line ()
+        let nav = line special
         for label,k in ["Esc",27;"Tab",9;"←",37;"↑",38;"↓",40;"→",39;"⌫",8;"Enter",13;"Del",46;tr "Пробел" "Space",32] do
             add nav label [k]
         if not phone then
             for label,k in ["Home",36;"End",35;"PgUp",33;"PgDn",34;"Ins",45;"Caps",20;tr "Меню" "Menu",93
                             "PrtSc",44;"Pause",19;"Num Lock",144;"Scroll Lock",145] do
                 add nav label [k]
-            let fn = line ()
+            let fn = line special
             for i = 1 to 12 do add fn $"F{i}" [111+i]
-            for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789" do add fn (string c) [int c]
+        // Keep all letters visible across the width of a phone. Stagger the
+        // shorter rows with star-sized spacers, independent of screen rotation.
+        let keyButton (caption: string) =
+            Button(Content = caption, Padding = Thickness 0., MinHeight = 38., MinWidth = 0., HorizontalAlignment = HorizontalAlignment.Stretch,
+                   HorizontalContentAlignment = HorizontalAlignment.Center)
+        let russian = ToggleButton(Content = "RU", MinHeight = 38., Padding = Thickness(4.,0.), HorizontalAlignment = HorizontalAlignment.Stretch,
+                                   HorizontalContentAlignment = HorizontalAlignment.Center)
+        let shift = ToggleButton(Content = "Shift", MinHeight = 38., Padding = Thickness(4.,0.), HorizontalAlignment = HorizontalAlignment.Stretch,
+                                 HorizontalContentAlignment = HorizontalAlignment.Center)
+        let letters = StackPanel(Spacing = 4.)
+        let rebuild () =
+            let ru = russian.IsChecked.GetValueOrDefault()
+            letters.Children.Clear()
+            let addRow (latin: string) (cyrillic: string) (extra: int list) =
+                let captions = if ru then cyrillic else latin
+                let keys = [ for ch in latin -> int ch ] @ (if ru then extra else [])
+                let width = if ru then 12 else 10
+                let inset = float (width - captions.Length) / 2.
+                let row = Grid(ColumnSpacing = 3.)
+                let column weight = row.ColumnDefinitions.Add(ColumnDefinition(weight, GridUnitType.Star))
+                if inset > 0. then column inset
+                for caption,code in Seq.zip captions keys do
+                    let b = keyButton (string caption)
+                    b.Click.Add(fun _ ->
+                        if phone then
+                            let ch = if shift.IsChecked.GetValueOrDefault() then caption else Char.ToLowerInvariant caption
+                            key InputKind.Character (int ch)
+                            shift.IsChecked <- Nullable false
+                        else chord [code])
+                    Grid.SetColumn(b,row.ColumnDefinitions.Count)
+                    column 1.
+                    row.Children.Add b
+                if inset > 0. then column inset
+                letters.Children.Add row
+            // PC hosts receive physical key positions, including OEM keys.
+            // Android's input connection accepts the selected character.
+            addRow "1234567890" "1234567890Ё" [192]
+            addRow "QWERTYUIOP" "ЙЦУКЕНГШЩЗХЪ" [219;221]
+            addRow "ASDFGHJKL" "ФЫВАПРОЛДЖЭ" [186;222]
+            addRow "ZXCVBNM" "ЯЧСМИТЬБЮ" [188;190]
+        rebuild ()
+        russian.Click.Add(fun _ -> rebuild ())
+        ToolTip.SetTip(russian,
+            if phone then tr "Русская раскладка" "Russian layout"
+            else tr "Русские подписи клавиш · раскладка меняется на удалённом ПК" "Russian key labels · switch the layout on the remote PC")
+        let bottom = Grid(ColumnDefinitions = ColumnDefinitions("1.2*,1.5*,3*,1.5*,1.8*"), ColumnSpacing = 4.)
+        let addBottom i (control: Control) =
+            Grid.SetColumn(control,i)
+            bottom.Children.Add control
+        addBottom 0 russian
+        if phone then addBottom 1 shift
+        else
+            let tab = keyButton "Tab"
+            tab.Click.Add(fun _ -> chord [9])
+            addBottom 1 tab
+        for i,caption,code in [2,tr "Пробел" "Space",32; 3,"⌫",8; 4,"Enter",13] do
+            let b = keyButton caption
+            b.Click.Add(fun _ -> chord [code])
+            addBottom i b
+        keyboard.Children.Add letters
+        keyboard.Children.Add bottom
+        let switch = keyButton ""
+        switch.MinWidth <- 52.
+        switch.Classes.Add "soft"
+        Grid.SetColumn(switch,1)
+        tabs.Children.Add switch
+        let showSpecial value =
+            keyboard.IsVisible <- not value
+            special.IsVisible <- value
+            switch.Content <- if value then "ABC" else "Fn"
+            ToolTip.SetTip(switch, if value then tr "Буквы и цифры" "Letters and numbers" else tr "Системные клавиши" "System keys")
+        switch.Click.Add(fun _ -> showSpecial keyboard.IsVisible)
+        showSpecial phone
+        tools.Children.Add tabs
+        tools.Children.Add keyboard
+        tools.Children.Add special
+        tools.Children.Add row
 
     let attach (service: RemoteDesktopService) (surface: Border) (viewport: DesktopViewport) (layout: unit -> unit)
-               (tools: StackPanel) (leave: Button) (hint: TextBlock) phone linuxHost (controller: DesktopController option) =
+               (tools: StackPanel) (release: unit -> unit) (hint: TextBlock) phone linuxHost (controller: DesktopController option) =
         let send kind value (x,y) =
             controller |> Option.iter (fun c -> c.Send { Kind = kind; Value = value; X = x; Y = y })
         let key kind value = send kind value (0us,0us)
@@ -174,7 +260,8 @@ module internal DesktopGestures =
                 let code = vk e.Key
                 if active && code > 0 then
                     e.Handled <- not (phone && ((code >= 48 && code <= 90) || code >= 186 || code = 32))
-                    if down && code = 123 && ctrl () && alt () then leave.Focus() |> ignore
+                    if down && code = 123 && ctrl () && alt () then release ()
+                    elif code = 122 && ctrl () && alt () then e.Handled <- false
                     elif not (phone && ((code >= 48 && code <= 90) || code >= 186 || code = 32)) then sendKey code down
             surface.AddHandler(InputElement.KeyDownEvent, EventHandler<KeyEventArgs>(fun _ e -> route true e),RoutingStrategies.Tunnel)
             surface.AddHandler(InputElement.KeyUpEvent, EventHandler<KeyEventArgs>(fun _ e -> route false e),RoutingStrategies.Tunnel)
@@ -277,7 +364,7 @@ module internal DesktopGestures =
                 [window.Deactivated.Subscribe(fun _ -> reset ())
                  window.Activated.Subscribe(fun _ -> focus ())]
             | _ -> []
-        if controller.IsSome && not (OperatingSystem.IsAndroid()) then surface.Focus() |> ignore
+        if not (OperatingSystem.IsAndroid()) then surface.Focus() |> ignore
         { new IDisposable with
             member _.Dispose() =
                 active <- false

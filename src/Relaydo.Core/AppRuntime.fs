@@ -21,6 +21,9 @@ type AppRuntime
         logDirectory: string
     ) =
     let automations = AutomationService(node, extensions, platform.AppDataDirectory, loggerFactory.CreateLogger "Relaydo.Automations")
+    let desktop = plugins.TryGet<RemoteDesktopService>("remote-desktop")
+    let access = AccessRequests(node, plugins.IsActive, extensions.Actions, desktop)
+    let notifications = AppNotifications(node, access, plugins.TryGet<ChatService>("chat"), desktop)
     static let mutable current: AppRuntime | null = null
     let mutable nodeStart: Threading.Tasks.Task | null = null
 
@@ -33,7 +36,8 @@ type AppRuntime
     /// This device on the network. Started by StartNodeAsync.
     member _.Node = node
     member _.Automations = automations
-    member val Access = AccessRequests(node, plugins.IsActive, extensions.Actions, plugins.TryGet<RemoteDesktopService>("remote-desktop"))
+    member _.Access = access
+    member _.Notifications = notifications
     member _.Extensions = extensions
     member _.Plugins = plugins
     member _.Chat = plugins.TryGet<ChatService>("chat")

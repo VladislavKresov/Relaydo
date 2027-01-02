@@ -35,8 +35,17 @@ Console.WriteLine("Passed cancellation and partial grant checks.");
 
 var endView = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 using var viewer = await WaylandDesktop.StartAsync(false, endView.Task);
+try
+{
+    using var missing = viewer.CreateEncoder(1280, 800, ["relaydomissingencoder"]);
+    throw new InvalidDataException("Unexpected codec available.");
+}
+catch (InvalidOperationException) { }
+// Missing hardware must leave the JPEG source usable on the same grant.
 Frame(viewer.Capture(), 1280, 720);
 Frame(viewer.CaptureEconomy(), 853, 480);
+using var viewerVideo = viewer.CreateEncoder(854, 480, VideoChecks.Encoders);
+VideoChecks.Verify(viewerVideo, 852, 480, true);
 try
 {
     viewer.Apply(new DesktopInput(InputKind.Move, 0, 0, 0));
@@ -47,12 +56,20 @@ Console.WriteLine("Passed ScreenCast, PipeWire pixels, scaling and view-only che
 
 using var controller = await WaylandDesktop.StartAsync(true, lifetime.Task);
 Frame(controller.CaptureFullHD(), 1280, 720);
+using var controllerVideo = controller.CreateEncoder(1920, 1080, VideoChecks.Encoders);
+VideoChecks.Verify(controllerVideo, 1280, 720, true);
 controller.Apply(new DesktopInput(InputKind.Down, 65535, 65535, 1));
 controller.Apply(new DesktopInput(InputKind.KeyDown, 0, 0, 'A'));
 controller.Apply(new DesktopInput(InputKind.Reset, 0, 0, 0));
 controller.Apply(new DesktopInput(InputKind.Character, 0, 0, 'я'));
 // The mock portal revokes this specific session after checking the event order.
 await controller.Closed.WaitAsync(TimeSpan.FromSeconds(4));
+try
+{
+    controllerVideo.Capture();
+    throw new InvalidOperationException("Revoked portal H.264 frame leaked.");
+}
+catch (OperationCanceledException) { }
 try
 {
     controller.Capture();
@@ -66,6 +83,8 @@ try
 }
 catch (OperationCanceledException) { }
 Frame(viewer.Capture(), 1280, 720);
+((IDesktopKeyFrames)viewerVideo).RequestKeyFrame();
+viewerVideo.Capture(); // The second portal was closed independently.
 endView.SetResult();
 await viewer.Closed.WaitAsync(TimeSpan.FromSeconds(2));
 Console.WriteLine("Passed controller events, portal revocation, session isolation and local stop.");

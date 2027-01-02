@@ -21,7 +21,27 @@ module WindowsDesktop =
             finally allowClose <- false
 
         let show () = DesktopTray.show window
-        DesktopTray.attach window show close
+        try
+            let hwnd = (nonNull (window.TryGetPlatformHandle())).Handle
+            let tray = new WindowsTray(hwnd, Action show, Action close)
+            let hook = Win32Properties.CustomWndProcHookCallback(fun _ message id param _ ->
+                if message >= 0x8000u then
+                    tray.Handle(message,id,param,Locale.Text("Открыть Relaydo","Open Relaydo"),Locale.Text("Выход","Quit"))
+                0n)
+            Win32Properties.AddWndProcHookCallback(window,hook)
+            DesktopTray.notifications window show (fun notice title activate ->
+                tray.Notify(title,notice.Name,activate)
+                match notice.Ended with
+                | null -> ()
+                | ended ->
+                    task {
+                        do! ended
+                        Dispatcher.UIThread.Post(fun () -> tray.Dismiss activate)
+                    } |> ignore)
+            window.Closed.Add(fun _ ->
+                Win32Properties.RemoveWndProcHookCallback(window,hook)
+                tray.Dispose())
+        with _ -> DesktopTray.attach window show close
 
         window.Closing.Add(fun e ->
             if not e.Cancel && not allowClose && e.CloseReason = WindowCloseReason.WindowClosing

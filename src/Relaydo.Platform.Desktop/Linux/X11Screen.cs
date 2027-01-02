@@ -1,6 +1,7 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Threading;
+using Relaydo.Core;
 using SkiaSharp;
 using static Relaydo.Platform.Desktop.Linux.X11Display;
 
@@ -45,7 +46,22 @@ public static class X11Screen
     public static byte[] CaptureEconomy() => Read(854, 480);
     public static byte[] CaptureFullHD() => Read(1920, 1080);
 
-    private static byte[] Read(int maxWidth, int maxHeight)
+    public static IDesktopEncoder Encoder() => CreateEncoder(1280, 800);
+    public static IDesktopEncoder FullHD() => CreateEncoder(1920, 1080);
+    public static IDesktopEncoder Economy() => CreateEncoder(854, 480);
+
+    internal static IDesktopEncoder CreateEncoder(int maxSide, int shortSide, string[]? codecs = null)
+    {
+        var area = WithSource(s => s.Display.Primary());
+        var (w, h) = LinuxVideo.Size(area.Width, area.Height, maxSide, shortSide);
+        return LinuxVideo.CreateEncoder(w, h, target => WithSource(s => s.Capture(maxSide, shortSide, target)),
+            CheckDesktop, codecs);
+    }
+
+    private static byte[] Read(int maxWidth, int maxHeight) =>
+        WithSource(s => maxWidth == 0 ? [] : s.Capture(maxWidth, maxHeight));
+
+    private static T WithSource<T>(Func<Source, T> read)
     {
         lock (Gate)
         {
@@ -53,7 +69,7 @@ public static class X11Screen
             {
                 source ??= new Source();
                 source.Display.CheckUnlocked();
-                var result = maxWidth == 0 ? [] : source.Capture(maxWidth, maxHeight);
+                var result = read(source);
                 Idle.Change(3000, Timeout.Infinite);
                 return result;
             }
@@ -69,9 +85,18 @@ public static class X11Screen
         private bool tryShared = true;
         private Image layout;
 
-        internal byte[] Capture(int maxWidth, int maxHeight)
+        internal byte[] Capture(int maxWidth, int maxHeight, SKPixmap? video = null)
         {
             var area = Display.Primary();
+            if (video != null)
+            {
+                Require(LinuxVideo.Size(area.Width, area.Height, maxWidth, maxHeight) == (video.Width, video.Height));
+                using var surface = SKSurface.Create(video.Info, video.GetPixels(), video.RowBytes);
+                DrawScreen(surface.Canvas, area, video.Info);
+                DrawCursor(surface.Canvas, area, (float)video.Width / area.Width);
+                Require(Display.Primary() == area);
+                return [];
+            }
             if (area.Height > area.Width) (maxWidth, maxHeight) = (maxHeight, maxWidth);
             double scale = Math.Min(1, Math.Min((double)maxWidth / area.Width, (double)maxHeight / area.Height));
             var info = new SKImageInfo(Math.Max(1, (int)(area.Width * scale)), Math.Max(1, (int)(area.Height * scale)),

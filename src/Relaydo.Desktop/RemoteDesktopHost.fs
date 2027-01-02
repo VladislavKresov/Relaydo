@@ -79,6 +79,7 @@ module RemoteDesktopHost =
                 try
                     let title () = Locale.Text("Запрос доступа","Access request")
                     let window = windowFor (title ())
+                    window.Tag <- invite.Ended
                     window.Closed.Add(fun _ -> invite.Reject())
                     let detail () =
                         LocalText.permission invite.Label + "\n\n" +
@@ -104,7 +105,11 @@ module RemoteDesktopHost =
                             | 1uy -> portal.CaptureFullHD()
                             | 3uy -> portal.CaptureEconomy()
                             | _ -> portal.Capture()),
-                        Action(portal.CheckDesktop))
+                        Action(portal.CheckDesktop),
+                        Func<byte,IDesktopEncoder>(function
+                            | 1uy -> portal.FullHD()
+                            | 3uy -> portal.Economy()
+                            | _ -> portal.Encoder()))
                     task {
                         let! _ = Task.WhenAny(portal.Closed, share.Ended)
                         share.Stop()
@@ -131,6 +136,7 @@ module RemoteDesktopHost =
 
     let private show backend (service: RemoteDesktopService) (share: ScreenShare) =
         let window = windowFor (Locale.Text("Показ экрана","Screen sharing"))
+        window.Tag <- share.Decided
         let mutable pause = None
         let resume () =
             pause |> Option.iter (fun (p: IDisposable) -> p.Dispose())
@@ -289,7 +295,11 @@ module RemoteDesktopHost =
         service.EnableInvitations(prompt)
 
     let attachLinux (service: RemoteDesktopService) =
+        if LinuxVideo.CanDecode then
+            service.SetDecoder(Func<int,int,IDesktopDecoder>(fun w h -> LinuxVideo.Decoder(w,h)))
+        if LinuxAudio.CanPlay then service.SetAudioPlayer(fun () -> new LinuxAudio(false))
         let enable backend canControl capture =
+            if LinuxAudio.CanCapture then service.SetAudioCapture(fun () -> new LinuxAudio(true))
             let invite = prompt backend service
             if canControl then service.EnableControl(invite, capture)
             else service.EnableSharing(invite, capture)
@@ -300,6 +310,8 @@ module RemoteDesktopHost =
                 service.RequirePrivateCapture()
                 enable Wayland WaylandDesktop.CanControl (fun () -> invalidOp "Экран не выбран")
         elif X11Screen.IsAvailable then
-            service.SetJpegProfiles(Func<byte[]>(X11Screen.CaptureFullHD), Func<byte[]>(X11Screen.CaptureEconomy))
+            service.SetEncoder(Func<IDesktopEncoder>(X11Screen.Encoder))
+            service.SetFullHD(Func<IDesktopEncoder>(X11Screen.FullHD), Func<byte[]>(X11Screen.CaptureFullHD))
+            service.SetEconomy(Func<IDesktopEncoder>(X11Screen.Economy), Func<byte[]>(X11Screen.CaptureEconomy))
             service.SetCaptureGuard(Action(X11Screen.CheckDesktop))
             enable X11 X11Screen.CanControl X11Screen.Capture

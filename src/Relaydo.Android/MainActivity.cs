@@ -26,10 +26,27 @@ public class MainActivity : AvaloniaMainActivity
     private WifiManager.MulticastLock? discovery;
     private static volatile bool focused;
 
+    protected override void OnCreate(global::Android.OS.Bundle? savedInstanceState)
+    {
+        base.OnCreate(savedInstanceState);
+        if (savedInstanceState == null) DeviceNotifications.Open(Intent);
+    }
+
+    protected override void OnNewIntent(Intent? intent)
+    {
+        base.OnNewIntent(intent);
+        DeviceNotifications.Open(intent);
+    }
+
     public override void OnWindowFocusChanged(bool hasFocus)
     {
         base.OnWindowFocusChanged(hasFocus);
         focused = hasFocus;
+        if (hasFocus)
+        {
+            ScreenService.TryPresent();
+            DeviceNotifications.AskOnce();
+        }
     }
 
     internal static bool IsFocused => focused;

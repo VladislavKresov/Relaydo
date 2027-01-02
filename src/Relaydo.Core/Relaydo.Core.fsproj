@@ -37,6 +37,7 @@
     <Compile Include="SharedChats.fs" />
     <Compile Include="Automations.fs" />
     <Compile Include="AccessRequests.fs" />
+    <Compile Include="Notifications.fs" />
     <Compile Include="AppRuntime.fs" />
   </ItemGroup>
 

@@ -91,10 +91,18 @@ let ``a redelivered message is stored once`` () =
         use! a = startedApp (new TestApp(dirA.Path, "A"))
         use! b = startedApp (new TestApp(dirB.Path, "B"))
         let! _ = pairApps a b
+        let alerts = AppNotifications(b.Node, AccessRequests(b.Node, (fun _ -> true), [], None), Some b.Chat, None)
+        let notices = ResizeArray<AppNotification>()
+        alerts.Received.Add notices.Add
         let payload = ChatPayload.encode { Id = Guid.NewGuid(); SentAt = DateTimeOffset.Now; Text = "once" }
         let! _ = a.Node.CallAsync(b.Id, ChatPayload.SendMethod, payload)
         let! _ = a.Node.CallAsync(b.Id, ChatPayload.SendMethod, payload)
         Assert.Single(b.Chat.History a.Id) |> ignore
+        let notice = Assert.Single notices
+        Assert.Equal(NotificationKind.Message, notice.Kind)
+        Assert.Equal(a.Id, notice.DeviceId)
+        Assert.Equal("A",notice.Name)
+        Assert.Null notice.Ended
     }
 
 [<Fact>]

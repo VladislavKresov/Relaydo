@@ -157,6 +157,7 @@ type internal FrameWindow() =
 type internal PrivateCapture =
     { Frames: DesktopStreams
       Capture: Func<byte,byte[]>
+      Encoder: (byte -> IDesktopEncoder) option
       Check: Action }
 
 /// A one-time invitation on the host. The UI keeps its indicator open until Ended.
@@ -172,11 +173,11 @@ type ScreenShare internal (context: RpcContext, id: Guid, control: bool, fullHD:
     let mutable remember = false
     let mutable source: PrivateCapture option = None
     member internal _.Source = source
-    member _.SetPrivateCapture(capture: Func<byte,byte[]>, guard: Action) =
+    member _.SetPrivateCapture(capture: Func<byte,byte[]>, guard: Action, ?encoder: Func<byte,IDesktopEncoder>) =
         lock inputLock (fun () ->
             if decision.Task.IsCompleted || ended.Task.IsCompleted || source.IsSome then
                 invalidOp "Сеанс уже завершён или подтверждён"
-            source <- Some { Frames = DesktopStreams(); Capture = capture; Check = guard })
+            source <- Some { Frames = DesktopStreams(); Capture = capture; Encoder = encoder |> Option.map (fun create -> create.Invoke); Check = guard })
     member _.Audio = audio
     member _.AutoApproved = autoApproved
     member _.NeedsPermission = not (Permission.has required context.Peer.Permissions)
@@ -278,6 +279,7 @@ type RemoteDesktopService(node: Node) =
     let mutable viewer: CancellationTokenSource option = None
     let mutable pending: (Session * Guid * TaskCompletionSource<byte[]>) option = None
     let streams = DesktopStreams()
+    let requested = Event<ScreenShare>()
     let mutable portal = false
     let sourceFor (share: ScreenShare) =
         match share.Source with
@@ -363,6 +365,7 @@ type RemoteDesktopService(node: Node) =
                 shares.Add share)
             try
                 monitor share |> ignore
+                requested.Trigger share
                 prompt share
                 let! approved = share.Decision
                 if not approved then invalidOp "Просмотр не подтверждён на устройстве"
@@ -428,7 +431,9 @@ type RemoteDesktopService(node: Node) =
                 try
                     let frames, factory, jpeg, guard =
                         match sourceFor share with
-                        | Some source -> source.Frames, None, (fun () -> source.Capture.Invoke profile), source.Check
+                        | Some source ->
+                            let factory = source.Encoder |> Option.map (fun create -> Func<IDesktopEncoder>(fun () -> create profile))
+                            source.Frames, factory, (fun () -> source.Capture.Invoke profile), source.Check
                         | None ->
                             match (if profile = 1uy then high elif profile = 3uy then economy else None) with
                             | Some (f, snapshot) -> streams, f, snapshot.Invoke, validateCapture
@@ -553,6 +558,7 @@ type RemoteDesktopService(node: Node) =
 
     do node.RegisterChannel(Channels.Frames, onFrame)
 
+    member internal _.Requested = requested.Publish
     member _.UnderControl =
         subscribers() |> Array.exists (fun s -> s.Control && not s.Ended.IsCompleted && s.Decision.IsCompletedSuccessfully && s.Decision.Result)
     member _.PauseInput() =

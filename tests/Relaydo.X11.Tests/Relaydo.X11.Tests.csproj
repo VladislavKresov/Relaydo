@@ -5,6 +5,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Relaydo.Wayland.Tests/VideoChecks.cs" Link="VideoChecks.cs" />
     <ProjectReference Include="../../src/Relaydo.Platform.Desktop/Relaydo.Platform.Desktop.csproj" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" />
   </ItemGroup>

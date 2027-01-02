@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Run individual Ubuntu checks from the repository root.
+# H.264 fixtures use gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly and gstreamer1.0-libav.
+# The isolated audio checks use pulseaudio and pulseaudio-utils.
 set -euo pipefail
 log=$(mktemp)
 trap 'rm -f -- "$log"' EXIT
@@ -24,6 +26,7 @@ case "${1:-}" in
     x11)
         unset WAYLAND_DISPLAY
         export XDG_SESSION_TYPE=x11
+        check bash tests/Relaydo.Audio.Tests/run.sh
         check dotnet build tests/Relaydo.X11.Tests -c Release
         for extra in '' '-extension MIT-SHM'; do
             check xvfb-run -a -s "-screen 0 1600x900x24 -nolisten tcp -noreset $extra" \

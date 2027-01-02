@@ -10,6 +10,7 @@ open Avalonia.Automation
 open Avalonia.Controls
 open Avalonia.Controls.Primitives
 open Avalonia.Layout
+open Avalonia.Input
 open Avalonia.Media
 open Avalonia.Media.Imaging
 open Relaydo
@@ -22,6 +23,42 @@ module internal RemoteDesktopPage =
     let private label (control: Control) (caption: string) =
         AutomationProperties.SetName(control, caption)
         ToolTip.SetTip(control, caption)
+
+    type private Viewer() =
+        inherit Grid()
+        member val Back: unit -> bool = (fun () -> false) with get, set
+
+    let tryBack (content: Control | null) =
+        match content with
+        | :? Viewer as viewer -> viewer.Back()
+        | _ -> false
+
+    // Keep an explicit restore action so both detach and a failed stream
+    // restore the window or system bars even after the visual tree is gone.
+    let private enterFullScreen (page: Grid) leave =
+        match TopLevel.GetTopLevel page with
+        | :? Window as window ->
+            let previous = window.WindowState
+            window.WindowState <- WindowState.FullScreen
+            let changed = window.PropertyChanged.Subscribe(fun e ->
+                if e.Property = Window.WindowStateProperty && window.WindowState <> WindowState.FullScreen then leave ())
+            fun () ->
+                changed.Dispose()
+                if window.WindowState = WindowState.FullScreen then window.WindowState <- previous
+        | NonNull top ->
+            match top.InsetsManager with
+            | NonNull bars ->
+                let previous = bars.IsSystemBarVisible
+                bars.IsSystemBarVisible <- Nullable false
+                fun () -> bars.IsSystemBarVisible <- previous
+            | _ -> ignore
+        | _ -> ignore
+
+    let private iconButton (path: string) caption =
+        let icon = PathIcon(Width = 20., Height = 18., Data = StreamGeometry.Parse path)
+        let button = Button(Content = icon, MinHeight = 42., MinWidth = 42., Padding = Thickness(8.,5.))
+        label button caption
+        button
 
     let private decode (bytes: byte[]) =
         // Inspect the encoded dimensions before allocating the full bitmap.
@@ -45,8 +82,9 @@ module internal RemoteDesktopPage =
 
     let create (service: RemoteDesktopService) (peer: DeviceViewModel) control (close: unit -> unit) =
         let options = DesktopOptions(enum<DesktopQuality> peer.Quality, peer.CanListen && peer.Listen)
-        let page = Grid(RowDefinitions = RowDefinitions("Auto,*,Auto,Auto"), RowSpacing = 8., Margin = Thickness(14.,10.))
-        let header = Grid(ColumnDefinitions = ColumnDefinitions("*,Auto,Auto"), RowDefinitions = RowDefinitions("Auto,Auto"),
+        let margin = Thickness(14.,10.)
+        let page = Viewer(RowDefinitions = RowDefinitions("Auto,*,Auto,Auto"), RowSpacing = 8., Margin = margin)
+        let header = Grid(ColumnDefinitions = ColumnDefinitions("*,Auto,Auto,Auto"), RowDefinitions = RowDefinitions("Auto,Auto"),
                           ColumnSpacing = 8.)
         let titles = StackPanel(VerticalAlignment = VerticalAlignment.Center, Spacing = 2.)
         let deviceTitle = TextBlock(Text = peer.Name, FontSize = 18., FontWeight = FontWeight.SemiBold,
@@ -81,10 +119,15 @@ module internal RemoteDesktopPage =
         media.Children.Add quality
         media.Children.Add sound
         media.IsVisible <- false
+        let fullScreen = iconButton "M2 2H10V4H4V10H2ZM14 2H22V10H20V4H14ZM2 14H4V20H10V22H2ZM20 14H22V22H14V20H20Z"
+                                    (tr "Во весь экран · Ctrl + Alt + F11" "Full screen · Ctrl + Alt + F11")
+        fullScreen.IsVisible <- false
+        Grid.SetColumn(fullScreen,2)
+        header.Children.Add fullScreen
         let leave = Button(Content = tr "Отмена" "Cancel", MinHeight = 42.)
         leave.Classes.Add "danger"
         leave.Click.Add(fun _ -> close ())
-        Grid.SetColumn(leave, 2)
+        Grid.SetColumn(leave, 3)
         header.Children.Add titles
         header.Children.Add media
         header.Children.Add leave
@@ -112,7 +155,7 @@ module internal RemoteDesktopPage =
         Grid.SetRow(canvas, 1)
         page.Children.Add canvas
 
-        let tools = StackPanel(Spacing = 6., IsVisible = false)
+        let tools = StackPanel(Spacing = 4., MaxWidth = 780., IsVisible = false)
         let drawer = ScrollViewer(Content = tools, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled)
         Grid.SetRow(drawer,2)
         page.Children.Add drawer
@@ -123,12 +166,25 @@ module internal RemoteDesktopPage =
                            HorizontalContentAlignment = HorizontalAlignment.Center)
             actions.Children.Add b
             b
-        let keyboard = button ""
-        keyboard.Content <- PathIcon(Width = 20., Height = 16., Data = StreamGeometry.Parse(
-            "M1 3H23V21H1ZM3 5V19H21V5ZM5 7H7V9H5ZM9 7H11V9H9ZM13 7H15V9H13ZM17 7H19V9H17ZM5 11H7V13H5ZM9 11H11V13H9ZM13 11H15V13H13ZM17 11H19V13H17ZM7 15H17V17H7Z"))
-        keyboard.IsVisible <- false
-        label keyboard (tr "Системные клавиши и ввод текста" "System keys and text input")
-        keyboard.Click.Add(fun _ -> tools.IsVisible <- not tools.IsVisible)
+        let keyboardButton () =
+            let b = iconButton "M1 3H23V21H1ZM3 5V19H21V5ZM5 7H7V9H5ZM9 7H11V9H9ZM13 7H15V9H13ZM17 7H19V9H17ZM5 11H7V13H5ZM9 11H11V13H9ZM13 11H15V13H13ZM17 11H19V13H17ZM7 15H17V17H7Z"
+                               (tr "Клавиатура и ввод текста" "Keyboard and text input")
+            b.IsVisible <- false
+            b.Click.Add(fun _ -> tools.IsVisible <- not tools.IsVisible)
+            b
+        let keyboard = keyboardButton ()
+        actions.Children.Add keyboard
+        let overlay = StackPanel(Orientation = Orientation.Horizontal, Spacing = 5., Margin = Thickness 6.,
+                                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top,
+                                 Opacity = 0.65, IsVisible = false)
+        let exit = iconButton "M8 2H10V10H2V8H8ZM14 2H16V8H22V10H14ZM2 14H10V22H8V16H2ZM14 14H22V16H16V22H14Z"
+                              (tr "Выйти из полноэкранного режима · Ctrl + Alt + F11" "Exit full screen · Ctrl + Alt + F11")
+        let overlayKeyboard = keyboardButton ()
+        overlay.Children.Add overlayKeyboard
+        overlay.Children.Add exit
+        overlay.PointerEntered.Add(fun _ -> overlay.Opacity <- 1.)
+        overlay.PointerExited.Add(fun _ -> overlay.Opacity <- 0.65)
+        canvas.Children.Add overlay
         let status = TextBlock(Text = peer.StatusText, VerticalAlignment = VerticalAlignment.Center,
                                FontSize = 12., TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap)
         status.Classes.Add "muted"
@@ -144,7 +200,7 @@ module internal RemoteDesktopPage =
         let arrange (size: Size) =
             let stacked = size.Width < 600.
             Grid.SetColumn(media, if stacked then 0 else 1)
-            Grid.SetColumnSpan(media, if stacked then 3 else 1)
+            Grid.SetColumnSpan(media, if stacked then 4 else 1)
             Grid.SetRow(media, if stacked then 1 else 0)
             media.Margin <- if stacked then Thickness(0.,6.,0.,0.) else Thickness 0.
             hint.IsVisible <- size.Height > 350. || not stacked
@@ -155,7 +211,8 @@ module internal RemoteDesktopPage =
             Grid.SetColumnSpan(status, if stacked then 2 else 1)
             status.HorizontalAlignment <- if stacked then HorizontalAlignment.Center else HorizontalAlignment.Left
             status.Margin <- if stacked then Thickness(0.,0.,0.,5.) else Thickness 0.
-            drawer.MaxHeight <- Math.Clamp(size.Height * 0.35, 75., 236.)
+            let fraction = if overlay.IsVisible then 0.62 else 0.48
+            drawer.MaxHeight <- Math.Clamp(size.Height * fraction, 95., 340.)
         arrange (Size(360.,720.))
         page.SizeChanged.Add(fun e -> arrange e.NewSize)
         let mutable bitmap: Bitmap option = None
@@ -187,12 +244,57 @@ module internal RemoteDesktopPage =
         Grid.SetRow(footer, 3)
         page.Children.Add footer
 
+        let mutable restore: unit -> unit = ignore
+        let rec setFullScreen enabled =
+            if enabled <> overlay.IsVisible then
+                overlay.IsVisible <- enabled
+                header.IsVisible <- not enabled
+                footer.IsVisible <- not enabled
+                page.Margin <- if enabled then Thickness 0. else margin
+                page.RowSpacing <- if enabled then 0. else 8.
+                if enabled then
+                    restore <- enterFullScreen page (fun () -> setFullScreen false)
+                else
+                    restore ()
+                    restore <- ignore
+                arrange page.Bounds.Size
+        fullScreen.Click.Add(fun _ ->
+            setFullScreen true
+            if not tools.IsVisible then surface.Focus() |> ignore)
+        exit.Click.Add(fun _ ->
+            setFullScreen false
+            fullScreen.Focus() |> ignore)
+        let release () =
+            setFullScreen false
+            leave.Focus() |> ignore
+        page.Back <- fun () ->
+            if tools.IsVisible then
+                tools.IsVisible <- false
+                true
+            elif overlay.IsVisible then
+                setFullScreen false
+                true
+            else false
+        // Focused control forwards plain F11 and Escape to the remote host.
+        // Only Ctrl+Alt+F11 bubbles up from the remote input handler.
+        let mutable f11 = false
+        page.KeyDown.Add(fun e ->
+            if e.Key = Key.F11 && fullScreen.IsVisible && not e.Handled then
+                if not f11 then
+                    f11 <- true
+                    setFullScreen (not overlay.IsVisible)
+                e.Handled <- true)
+        page.AddHandler(InputElement.KeyUpEvent, EventHandler<KeyEventArgs>(fun _ e ->
+            if e.Key = Key.F11 then f11 <- false), Interactivity.RoutingStrategies.Tunnel)
+        page.LostFocus.Add(fun _ -> f11 <- false)
         let mutable input: IDisposable option = None
         let mutable controller = None
         let clear () =
             input |> Option.iter _.Dispose()
             input <- None
             controller <- None
+            setFullScreen false
+            fullScreen.IsVisible <- false
             surface.IsVisible <- false
             actions.IsVisible <- false
             image.Source <- null
@@ -216,8 +318,10 @@ module internal RemoteDesktopPage =
                     if input.IsNone then
                         media.IsVisible <- quality.IsVisible || sound.IsVisible
                         actions.IsVisible <- true
+                        fullScreen.IsVisible <- true
                         keyboard.IsVisible <- controller.IsSome
-                        input <- Some (DesktopGestures.attach service surface viewport layout tools leave hint phone (peer.DeviceOs = "Linux") controller)
+                        overlayKeyboard.IsVisible <- controller.IsSome
+                        input <- Some (DesktopGestures.attach service surface viewport layout tools release hint phone (peer.DeviceOs = "Linux") controller)
                     previous |> Option.iter _.Dispose()
                     notice.IsVisible <- false
                     if previous.IsNone then leave.Content <- tr "Завершить" "End session"
@@ -269,4 +373,4 @@ module internal RemoteDesktopPage =
             attached <- false
             stop.Cancel()
             clear ())
-        page
+        page :> Grid

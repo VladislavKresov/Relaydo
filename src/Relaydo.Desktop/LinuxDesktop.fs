@@ -40,6 +40,10 @@ module internal LinuxDesktop =
 
         let body = StackPanel(Spacing = 6.)
         body.Children.Add(heading "Сворачивание и закрытие" "Minimizing and closing")
+        let alerts = new LinuxNotifications()
+        DesktopTray.notifications window show (fun notice title activate ->
+            alerts.Show(notice,title,Locale.Text("Открыть Relaydo","Open Relaydo"),activate))
+        window.Closed.Add(fun _ -> alerts.Dispose())
         let enabled () = settings.GetBool(SettingKeys.CloseToTray, true)
         let toggle = CheckBox(IsChecked = Nullable(enabled ()))
         translate toggle (fun () ->

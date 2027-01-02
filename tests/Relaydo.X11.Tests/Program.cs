@@ -84,6 +84,8 @@ internal static class Program
         XSync(d, 0);
         Frame(X11Screen.CaptureFullHD(), Width, Height, false);
         Frame(X11Screen.CaptureEconomy(), 853, 480, false);
+        using var video = X11Screen.CreateEncoder(1920, 1080, VideoChecks.Encoders);
+        VideoChecks.Verify(video, Width, Height, false);
     }
 
     private static void Input(nint d, nuint window)
@@ -137,6 +139,7 @@ internal static class Program
     private static void Lock(nint d)
     {
         using var sink = new X11InputSink();
+        using var video = X11Screen.CreateEncoder(1280, 800, VideoChecks.Encoders);
         XForceScreenSaver(d, 1);
         XSync(d, 0);
         try
@@ -148,6 +151,7 @@ internal static class Program
             }
             Check(Denied(X11Screen.CheckDesktop), "guard denied active screen saver");
             Check(Denied(() => X11Screen.Capture()), "capture denied active screen saver");
+            Check(Denied(() => video.Capture()), "H.264 denied active screen saver");
             Check(Denied(() => sink.Apply(new DesktopInput(InputKind.Move, 0, 0, 0))), "input denied active screen saver");
         }
         finally { XForceScreenSaver(d, 0); XSync(d, 0); }

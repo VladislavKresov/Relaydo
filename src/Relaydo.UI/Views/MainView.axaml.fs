@@ -52,6 +52,7 @@ type MainView() as this =
     inherit UserControl()
 
     let mutable keyboardSubscription: IDisposable option = None
+    let mutable openedSubscription: IDisposable option = None
     let mutable backSubscription: IDisposable option = None
     let mutable services: TopLevelServices option = None
     let clipboardCleanup = DispatcherTimer(Interval = TimeSpan.FromSeconds 30.)
@@ -403,7 +404,7 @@ type MainView() as this =
                 hidePair ()
                 e.Handled <- true
             elif e.Key = Key.Escape && panel.IsVisible then
-                closeExtension ()
+                if not (RemoteDesktopPage.tryBack panel.Child) then closeExtension ()
                 e.Handled <- true)
 
         // Drag and drop files onto a device page sends them.
@@ -465,6 +466,22 @@ type MainView() as this =
         refreshLanguage ()
         syncBackground ()
         backgroundSubscription <- Some(BackgroundMode.Changed.Subscribe syncBackground)
+        match Relaydo.Core.AppRuntime.Current with
+        | null -> ()
+        | runtime ->
+            openedSubscription <- Some(runtime.Notifications.Opened.Subscribe(fun (kind, deviceId) ->
+                Dispatcher.UIThread.Post(fun () ->
+                    // Keep active plug-ins and permission dialogs intact.
+                    if shellView.IsVisible && shellView.IsEnabled then
+                        match kind, viewModel () with
+                        | Core.NotificationKind.Message, Some vm when runtime.Peers.TryFind(deviceId).IsSome ->
+                            vm.OpenDevice deviceId
+                            activeTool <- "Chat"
+                            arrangeDevice ()
+                        | Core.NotificationKind.Pairing, Some vm ->
+                            vm.SelectedTab <- 0
+                            (this.FindControl<ScrollViewer>("HomeScroll") |> nonNull).ScrollToHome()
+                        | _ -> ())))
         localeSubscription <- Some(Locale.Changed.Subscribe refreshLanguage)
         onPaired <- viewModel () |> Option.map (fun vm ->
             vm.PairedDevices.CollectionChanged.Subscribe(fun change ->
@@ -487,7 +504,7 @@ type MainView() as this =
             backSubscription <- Some(top.BackRequested.Subscribe(fun args ->
                 match viewModel () with
                 | _ when panel.IsVisible ->
-                    closeExtension ()
+                    if not (RemoteDesktopPage.tryBack panel.Child) then closeExtension ()
                     args.Handled <- true
                 | _ when documents.IsVisible ->
                     documents.IsVisible <- false
@@ -503,6 +520,8 @@ type MainView() as this =
     override _.OnDetachedFromVisualTree(e) =
         clipboardCleanup.Stop()
         clipboardAdapter <- None
+        openedSubscription |> Option.iter _.Dispose()
+        openedSubscription <- None
         backgroundSubscription |> Option.iter _.Dispose()
         backgroundSubscription <- None
         keyboardSubscription |> Option.iter (fun subscription -> subscription.Dispose())

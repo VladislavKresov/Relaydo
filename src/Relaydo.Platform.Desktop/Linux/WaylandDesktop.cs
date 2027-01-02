@@ -140,6 +140,18 @@ public sealed class WaylandDesktop : IDesktopInput
     public byte[] CaptureFullHD() => Capture(1920, 1080);
     public byte[] CaptureEconomy() => Capture(854, 480);
 
+    public IDesktopEncoder Encoder() => CreateEncoder(1280, 800);
+    public IDesktopEncoder FullHD() => CreateEncoder(1920, 1080);
+    public IDesktopEncoder Economy() => CreateEncoder(854, 480);
+
+    internal IDesktopEncoder CreateEncoder(int maxSide, int shortSide, string[]? codecs = null)
+    {
+        CheckDesktop();
+        var pipe = _pipe!;
+        var (w, h) = pipe.VideoSize(maxSide, shortSide);
+        return LinuxVideo.CreateEncoder(w, h, target => pipe.Capture(maxSide, shortSide, target), CheckDesktop, codecs);
+    }
+
     private byte[] Capture(int maxSide, int shortSide)
     {
         CheckDesktop();

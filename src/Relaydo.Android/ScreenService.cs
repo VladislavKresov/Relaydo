@@ -24,9 +24,12 @@ public sealed class ScreenService : Service
     private const int Request = 5482;
     private const string Channel = "relaydo.screen";
     private const string End = "com.relaydo.app.STOP_SCREEN";
+    private static readonly Handler Main = new(Looper.MainLooper!);
     private static volatile MainActivity? foreground;
+    private static Action<MainActivity>? deferred;
     private static ScreenShare? pending;
     private static ScreenShare? selecting;
+    private static ScreenShare? starting;
     private static volatile ScreenService? current;
     private static RemoteDesktopService? desktop;
     private static bool remember;
@@ -74,16 +77,41 @@ public sealed class ScreenService : Service
     }
 
     private static ScreenService Active => current ?? throw new InvalidOperationException("Показ экрана остановлен");
-    internal static void Resume(MainActivity activity) => foreground = activity;
+    internal static void Resume(MainActivity activity)
+    {
+        foreground = activity;
+        current?.ShowIndicator(activity);
+        TryPresent();
+    }
     internal static void Pause(MainActivity activity)
     {
-        if (foreground == activity) foreground = null;
+        if (foreground != activity) return;
+        foreground = null;
+        current?.HideIndicator();
     }
 
-    internal static void RequestAccess(AccessInvitation invite)
+    // The existing RPC deadline and disconnect signal own this single pending slot.
+    // Opening a notification brings back the prompt. It never grants any access.
+    private static void WhenVisible(System.Threading.Tasks.Task ended, Action reject, Action<MainActivity> show)
     {
-        var activity = foreground ?? throw new InvalidOperationException("Откройте Relaydo на телефоне.");
-        activity.RunOnUiThread(async () =>
+        if (ended.IsCompleted) return;
+        if (deferred != null || pending != null || selecting != null) { reject(); return; }
+        deferred = show;
+        TryPresent();
+        if (deferred == show)
+            _ = ended.ContinueWith(_ => Main.Post(() => { if (deferred == show) deferred = null; }));
+    }
+
+    internal static void TryPresent()
+    {
+        if (deferred is not { } show || foreground is not { IsFinishing:false, IsDestroyed:false } activity ||
+            !(MainActivity.IsFocused || current?.indicator?.IsShowing == true)) return;
+        deferred = null;
+        show(activity);
+    }
+
+    internal static void RequestAccess(AccessInvitation invite) =>
+        Main.Post(() => WhenVisible(invite.Ended, invite.Reject, async activity =>
         {
             if (invite.Ended.IsCompleted || activity != foreground || pending != null) { invite.Reject(); return; }
             try
@@ -99,99 +127,108 @@ public sealed class ScreenService : Service
                 activity.RunOnUiThread(() => dialog.Dismiss());
             }
             catch { invite.Reject(); }
-        });
+        }));
+
+    private bool CanAnnounceViewer()
+    {
+        var manager = (NotificationManager)GetSystemService(NotificationService)!;
+        return manager.AreNotificationsEnabled() &&
+            manager.GetNotificationChannel(Channel)?.Importance != NotificationImportance.None;
     }
 
     private static void Invite(ScreenShare request)
     {
-        var activity = foreground;
-        if (activity == null && !(request.AutoApproved && current != null))
-            throw new InvalidOperationException("Откройте Relaydo на телефоне и повторите запрос.");
         if (request.Control && !RemoteGestures.Available)
             throw new InvalidOperationException("На телефоне включите службу Relaydo в специальных возможностях и повторите запрос.");
         if (request.Control && current != null)
             throw new InvalidOperationException("Остановите текущий показ и начните с сеанса управления.");
-        new Handler(Looper.MainLooper!).Post(async () =>
+        Main.Post(() =>
         {
-            if (activity == null && current is { } host &&
-                !((NotificationManager)host.GetSystemService(NotificationService)!).AreNotificationsEnabled())
+            if (request.Ended.IsCompleted || selecting != null || pending != null || (request.Control && current != null))
             {
                 request.Stop();
                 return;
             }
-            if (request.Ended.IsCompleted || selecting != null || pending != null ||
-                (request.Control && current != null) || (current == null && (activity == null || activity != foreground || !MainActivity.IsFocused)))
+            if (request.AutoApproved && current is { } host && !NeedsAudioPermission(host,request)
+                && (foreground != null || host.CanAnnounceViewer()))
             {
-                request.Stop();
+                host.Join(request,false);
                 return;
             }
-            pending = request;
-            IDisposable? pause = null;
-            AlertDialog? prompt = null;
-            try
-            {
-                void Accept(bool always)
-                {
-                    if (request.Ended.IsCompleted || pending != request) return;
-                    try
-                    {
-                        if (current != null && !NeedsAudioPermission(current,request))
-                        {
-                            current.Join(request,always);
-                            return;
-                        }
-                        if (activity == null || activity != foreground) { request.Stop(); return; }
-                        remember = always;
-                        selecting = request;
-                        var permissions = new List<string>();
-                        if (OperatingSystem.IsAndroidVersionAtLeast(33) &&
-                            activity.CheckSelfPermission(global::Android.Manifest.Permission.PostNotifications) != global::Android.Content.PM.Permission.Granted)
-                            permissions.Add(global::Android.Manifest.Permission.PostNotifications);
-                        if (NeedsAudioPermission(activity,request)) permissions.Add(global::Android.Manifest.Permission.RecordAudio);
-                        if (permissions.Count > 0) activity.RequestPermissions(permissions.ToArray(),Request);
-                        else Select(activity);
-                    }
-                    catch { selecting = null; request.Stop(); }
-                }
-                if (request.AutoApproved) Accept(false);
-                else
-                {
-                    if (activity == null || activity != foreground) { request.Stop(); return; }
-                    pause = desktop!.PauseInput();
-                    string warning = request.Control
-                        ? Locale.Text("Пользователь увидит весь экран, сможет нажимать кнопки, открывать приложения и вводить текст.",
-                            "This user can see your entire screen, tap buttons, open apps and enter text.")
-                        : Locale.Text("Будет видно выбранное окно или весь экран. Управление недоступно.",
-                            "The selected app or your entire screen will be visible. Remote control is disabled.");
-                    if (request.Audio)
-                        warning += Locale.Text(" Также будет слышен системный звук. Android требует разрешение на запись звука. Микрофон не используется.",
-                            " System audio will also be shared. Android requires audio recording permission. Your microphone stays off.");
-                    if (request.NeedsPermission)
-                        warning += Locale.Text("\n\nРазрешение сохранится. Без отметки ниже каждый сеанс нужно подтверждать.",
-                            "\n\nThis permission will be saved. Unless you check the box below, each session requires approval.");
-                    warning += Locale.Text("\n\nAndroid подтверждает каждый новый показ отдельно.",
-                        "\n\nAndroid requires separate approval for each new screen share.");
-                    var title = request.Control
-                        ? Locale.Text("Разрешить управление телефоном?","Allow remote control of this phone?")
-                        : Locale.Text("Показать экран устройства?","Share your screen?");
-                    prompt = AccessDialogs.Prompt(activity, title, request.Name, Relaydo.ViewModels.Format.shortId(request.DeviceId),
-                        warning, true, Locale.Text("Продолжить","Continue"), Accept, request.Stop);
-                    prompt.Show();
-                }
-                await request.Decided.ConfigureAwait(false);
-            }
-            catch { request.Stop(); }
-            finally
-            {
-                new Handler(Looper.MainLooper!).Post(() =>
-                {
-                    pause?.Dispose();
-                    prompt?.Dismiss();
-                    if (pending == request) pending = null;
-                    // Keep the system picker bound to the original request until its callback.
-                });
-            }
+            WhenVisible(request.Decided,request.Stop,activity => Present(activity,request));
         });
+    }
+
+    private static async void Present(MainActivity activity, ScreenShare request)
+    {
+        if (request.Ended.IsCompleted || (request.Control && current != null)) { request.Stop(); return; }
+        pending = request;
+        IDisposable? pause = null;
+        AlertDialog? prompt = null;
+        try
+        {
+            void Accept(bool always)
+            {
+                if (request.Ended.IsCompleted || pending != request) return;
+                try
+                {
+                    if (current != null && !NeedsAudioPermission(current,request))
+                    {
+                        current.Join(request,always);
+                        return;
+                    }
+                    if (activity != foreground) { request.Stop(); return; }
+                    remember = always;
+                    selecting = request;
+                    var permissions = new List<string>();
+                    if (OperatingSystem.IsAndroidVersionAtLeast(33) &&
+                        activity.CheckSelfPermission(global::Android.Manifest.Permission.PostNotifications) != global::Android.Content.PM.Permission.Granted)
+                        permissions.Add(global::Android.Manifest.Permission.PostNotifications);
+                    if (NeedsAudioPermission(activity,request)) permissions.Add(global::Android.Manifest.Permission.RecordAudio);
+                    if (permissions.Count > 0) activity.RequestPermissions(permissions.ToArray(),Request);
+                    else Select(activity);
+                }
+                catch { selecting = null; request.Stop(); }
+            }
+            if (request.AutoApproved) Accept(false);
+            else
+            {
+                if (activity != foreground) { request.Stop(); return; }
+                pause = desktop!.PauseInput();
+                string warning = request.Control
+                    ? Locale.Text("Пользователь увидит весь экран, сможет нажимать кнопки, открывать приложения и вводить текст.",
+                        "This user can see your entire screen, tap buttons, open apps and enter text.")
+                    : Locale.Text("Будет видно выбранное окно или весь экран. Управление недоступно.",
+                        "The selected app or your entire screen will be visible. Remote control is disabled.");
+                if (request.Audio)
+                    warning += Locale.Text(" Также будет слышен системный звук. Android требует разрешение на запись звука. Микрофон не используется.",
+                        " System audio will also be shared. Android requires audio recording permission. Your microphone stays off.");
+                if (request.NeedsPermission)
+                    warning += Locale.Text("\n\nРазрешение сохранится. Без отметки ниже каждый сеанс нужно подтверждать.",
+                        "\n\nThis permission will be saved. Unless you check the box below, each session requires approval.");
+                warning += Locale.Text("\n\nAndroid подтверждает каждый новый показ отдельно.",
+                    "\n\nAndroid requires separate approval for each new screen share.");
+                var title = request.Control
+                    ? Locale.Text("Разрешить управление телефоном?","Allow remote control of this phone?")
+                    : Locale.Text("Показать экран устройства?","Share your screen?");
+                prompt = AccessDialogs.Prompt(activity, title, request.Name, Relaydo.ViewModels.Format.shortId(request.DeviceId),
+                    warning, true, Locale.Text("Продолжить","Continue"), Accept, request.Stop);
+                prompt.Show();
+            }
+            await request.Decided.ConfigureAwait(false);
+        }
+        catch { request.Stop(); }
+        finally
+        {
+            Main.Post(() =>
+            {
+                pause?.Dispose();
+                prompt?.Dismiss();
+                if (pending == request) pending = null;
+                if (starting == request) starting = null;
+                // Keep the system picker bound to the original request until its callback.
+            });
+        }
     }
 
     private static bool NeedsAudioPermission(Context context, ScreenShare request) =>
@@ -228,11 +265,27 @@ public sealed class ScreenService : Service
         if (result != Result.Ok || data == null) { request.Stop(); return; }
         try
         {
+            starting = request;
             nonce = Guid.NewGuid().ToString();
-            var intent = new Intent(activity, typeof(ScreenService));
+            using var intent = new Intent(activity, typeof(ScreenService));
             intent.PutExtra("session", nonce);
             intent.PutExtra("capture", data);
-            activity.StartForegroundService(intent);
+            // Android can already have resumed the shared app when our service starts.
+            // Read the initial display bounds from this activity while it is still valid.
+            if (OperatingSystem.IsAndroidVersionAtLeast(30))
+            {
+                var bounds = activity.WindowManager!.MaximumWindowMetrics!.Bounds;
+                intent.PutExtra("width",bounds.Width());
+                intent.PutExtra("height",bounds.Height());
+            }
+            else
+            {
+                using var size = new Point();
+                activity.WindowManager!.DefaultDisplay!.GetRealSize(size);
+                intent.PutExtra("width",size.X);
+                intent.PutExtra("height",size.Y);
+            }
+            if (activity.StartForegroundService(intent) == null) request.Stop();
         }
         catch { request.Stop(); }
     }
@@ -243,7 +296,11 @@ public sealed class ScreenService : Service
         manager.CreateNotificationChannel(new NotificationChannel(Channel, Locale.Text("Показ экрана","Screen sharing"), NotificationImportance.Default));
         var end = new Intent(this, typeof(ScreenService)).SetAction(End).PutExtra("session", nonce);
         var stop = PendingIntent.GetService(this, Request, end, PendingIntentFlags.Immutable | PendingIntentFlags.UpdateCurrent);
+        using var open = new Intent(this, typeof(MainActivity));
         return new Notification.Builder(this, Channel)
+            .SetContentIntent(PendingIntent.GetActivity(this, Request, open, PendingIntentFlags.Immutable))
+            .SetOnlyAlertOnce(true)
+            .SetVisibility(NotificationVisibility.Private)
             .SetSmallIcon(Resource.Drawable.relaydo_status)
             .SetOngoing(true)
             .SetColor(Color.ParseColor("#A62138").ToArgb())
@@ -272,11 +329,16 @@ public sealed class ScreenService : Service
             return StartCommandResult.NotSticky;
         }
         if (current != null) return StartCommandResult.NotSticky;
+        // A delayed service intent must never authorize a later invitation.
+        if (nonce == null || intent?.GetStringExtra("session") != nonce || starting is not { } share ||
+            share != pending || share.Ended.IsCompleted)
+        {
+            StopSelf(startId);
+            return StartCommandResult.NotSticky;
+        }
+        starting = null;
         try
         {
-            if (nonce == null || intent?.GetStringExtra("session") != nonce || pending == null || pending.Ended.IsCompleted)
-                throw new InvalidOperationException();
-            var share = pending;
             current = this;
             var notification = Indicator();
             if (OperatingSystem.IsAndroidVersionAtLeast(29))
@@ -288,38 +350,21 @@ public sealed class ScreenService : Service
             var manager = (MediaProjectionManager)GetSystemService(MediaProjectionService)!;
             projection = manager.GetMediaProjection((int)Result.Ok, data) ?? throw new InvalidOperationException();
             callback = new ProjectionCallback(this);
-            projection.RegisterCallback(callback, new Handler(Looper.MainLooper!));
+            projection.RegisterCallback(callback, Main);
             var metrics = Resources!.DisplayMetrics!;
-            var activity = foreground ?? throw new InvalidOperationException();
-            var windows = activity.WindowManager!;
-            if (OperatingSystem.IsAndroidVersionAtLeast(30))
-            {
-                var bounds = windows.MaximumWindowMetrics!.Bounds;
-                screenWidth = bounds.Width();
-                screenHeight = bounds.Height();
-            }
-            else
-            {
-                using var size = new Point();
-                windows.DefaultDisplay!.GetRealSize(size);
-                screenWidth = size.X;
-                screenHeight = size.Y;
-            }
-            var scale = Math.Min(1, Math.Min(1920.0/Math.Max(screenWidth,screenHeight),
-                                             1080.0/Math.Min(screenWidth,screenHeight)));
-            width = Math.Max(16, (int)Math.Round(screenWidth*scale) & ~1);
-            height = Math.Max(16, (int)Math.Round(screenHeight*scale) & ~1);
+            screenWidth = intent.GetIntExtra("width",0);
+            screenHeight = intent.GetIntExtra("height",0);
+            (width,height) = new ProjectionSize(screenWidth,screenHeight).Fit(1920);
             reader = ImageReader.NewInstance(width,height,(ImageFormatType)Format.Rgba8888,3);
             display = projection.CreateVirtualDisplay("Relaydo",width,height,(int)metrics.DensityDpi,
                 (DisplayFlags)16 /* VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR */,reader!.Surface,null,null) ?? throw new InvalidOperationException();
-            indicator = AccessDialogs.Indicator(activity,share.Name,Shutdown);
-            indicator.Show();
             Join(share,remember);
             if (viewers.Count == 0) Shutdown();
+            else if (foreground != null) ShowIndicator(foreground);
         }
         catch (Exception ex)
         {
-            pending?.Stop();
+            share.Stop();
             global::Android.Util.Log.Warn("Relaydo", "Screen start: " + ex.GetType().Name + " " + ex.Message);
             Shutdown();
         }
@@ -345,7 +390,7 @@ public sealed class ScreenService : Service
             if (!ok) request.Stop();
         }
         catch { request.Stop(); }
-        _ = request.Ended.ContinueWith(_ => new Handler(Looper.MainLooper!).Post(() =>
+        _ = request.Ended.ContinueWith(_ => Main.Post(() =>
         {
             if (current != this) return;
             lock (gate) viewers.Remove(request);
@@ -358,7 +403,21 @@ public sealed class ScreenService : Service
         viewer.Name + (viewer.Control ? Locale.Text(" • управление"," • control") : Locale.Text(" • просмотр"," • view only"))
             + (viewer.Audio ? Locale.Text(" + звук"," + audio") : "");
 
-    private void RefreshIndicator()
+    private void ShowIndicator(MainActivity activity)
+    {
+        if (indicator != null || viewers.Count == 0 || activity.IsFinishing || activity.IsDestroyed) return;
+        indicator = AccessDialogs.Indicator(activity,viewers[0].Name,Shutdown);
+        UpdateViewerNames();
+        indicator.Show();
+    }
+
+    private void HideIndicator()
+    {
+        indicator?.Dismiss();
+        indicator = null;
+    }
+
+    private void UpdateViewerNames()
     {
         string names = string.Join("\n",viewers.Select(ViewerLabel));
         indicator?.SetMessage(names + Locale.Text("\n\nМожно свернуть Relaydo и открыть нужное приложение.",
@@ -367,16 +426,60 @@ public sealed class ScreenService : Service
             ? Locale.Text("Удалённое управление","Remote control active")
             : Locale.Text("Идёт показ экрана","Sharing your screen");
         indicator?.SetTitle($"{state} • {viewers.Count}");
+    }
+
+    private void RefreshIndicator()
+    {
+        if (indicator != null) UpdateViewerNames();
         ((NotificationManager)GetSystemService(NotificationService)!).Notify(Request,Indicator());
     }
 
     private sealed class ProjectionCallback(ScreenService owner) : MediaProjection.Callback
     {
-        public override void OnStop() => owner.Shutdown();
+        public override void OnStop()
+        {
+            if (owner.callback == this) owner.Shutdown();
+        }
+
         public override void OnCapturedContentResize(int width, int height)
         {
-            if (owner.viewers.Any(v => v.Control) && (width != owner.screenWidth || height != owner.screenHeight))
+            if (owner.callback != this || width <= 0 || height <= 0) return;
+            if (owner.viewers.Any(v => v.Control))
+            {
+                // Touch coordinates must stay mapped to the entire original display.
+                if (width != owner.screenWidth || height != owner.screenHeight) owner.Shutdown();
+                return;
+            }
+            try { owner.ResizeProjection(new ProjectionSize(width,height).Fit(1920)); }
+            catch (Exception ex)
+            {
+                global::Android.Util.Log.Warn("Relaydo", "Projection resize: " + ex.GetType().Name);
                 owner.Shutdown();
+            }
+        }
+    }
+
+    private void ResizeProjection(ProjectionSize size)
+    {
+        lock (gate)
+        {
+            // The direct fallback has a fixed codec surface. Android fits content to it.
+            if (display == null || direct != null || size == new ProjectionSize(width,height)) return;
+            // Keep the original consent token and virtual display. Android 14+ prohibits reuse.
+            display.Surface = null;
+            if (jpegTarget != null) gpu?.Detach(jpegTarget);
+            jpegTarget = null;
+            jpegTimestamp = 0;
+            reader?.Close();
+            reader = null;
+            cache.Clear();
+            latest?.Dispose();
+            latest = null;
+            (width,height) = size;
+            if (gpu != null) gpu.Resize(size);
+            else reader = ImageReader.NewInstance(width,height,(ImageFormatType)Format.Rgba8888,3);
+            display.Resize(width,height,(int)Resources!.DisplayMetrics!.DensityDpi);
+            display.Surface = gpu?.Input ?? reader!.Surface;
         }
     }
 
@@ -403,12 +506,7 @@ public sealed class ScreenService : Service
         }
     }
 
-    private (int w,int h) Resolution(int size)
-    {
-        var shortSide = size switch { 1920 => 1080, 1280 => 800, _ => 480 };
-        var scale = Math.Min(1,Math.Min((double)size/Math.Max(width,height),(double)shortSide/Math.Min(width,height)));
-        return (Math.Max(16,(int)(width*scale) & ~1),Math.Max(16,(int)(height*scale) & ~1));
-    }
+    private ProjectionSize Resolution(int size) => new ProjectionSize(width,height).Fit(size);
 
     private void ReaderSurface()
     {
@@ -543,8 +641,7 @@ public sealed class ScreenService : Service
     {
         foreach (var viewer in viewers.ToArray()) viewer.Stop();
         viewers.Clear();
-        indicator?.Dismiss();
-        indicator = null;
+        HideIndicator();
         lock (gate)
         {
             if (current == this) { current = null; nonce = null; }
@@ -563,6 +660,7 @@ public sealed class ScreenService : Service
             if (projection != null)
             {
                 if (callback != null) projection.UnregisterCallback(callback);
+                callback = null;
                 projection.Stop();
                 projection = null;
             }

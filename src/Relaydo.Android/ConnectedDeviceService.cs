@@ -21,6 +21,7 @@ public sealed class ConnectedDeviceService : Service
     private const string Channel = "relaydo.connections";
     private static readonly Handler Main = new(Looper.MainLooper!);
     private static MainActivity? visible;
+    internal static MainActivity? Visible => visible;
     private static volatile string? requested;
     private static bool waitingForPermission;
     private static ConnectedDeviceService? running;
@@ -48,7 +49,7 @@ public sealed class ConnectedDeviceService : Service
     private static void UpdateNetwork() =>
         AppRuntime.Current?.Node.SetBackgroundMode(visible == null, running != null);
 
-    private static bool Paired => AppRuntime.Current?.Peers.All.Any(peer => !peer.RevokedByPeer) == true;
+    internal static bool Paired => AppRuntime.Current?.Peers.All.Any(peer => !peer.RevokedByPeer) == true;
 
     private static string NotificationsRequired => Locale.Text(
         "Разрешите уведомления Relaydo и включите канал «Фоновая связь» в настройках Android.",
