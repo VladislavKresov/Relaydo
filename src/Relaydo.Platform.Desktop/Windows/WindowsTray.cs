@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using Relaydo.Core;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 
@@ -14,7 +16,10 @@ public sealed class WindowsTray : IDisposable
     private readonly uint taskbar = RegisterWindowMessageW("TaskbarCreated");
     private readonly Action show, quit;
     private Data data;
-    private Action? pending;
+    private sealed record Alert(AppNotification Notice, string Title, Action Open, long Queued);
+    private readonly List<Alert> queue = new();
+    private Alert? pending;
+    private bool registered;
     private bool disposed;
 
     public WindowsTray(nint window, Action show, Action quit)
@@ -25,11 +30,13 @@ public sealed class WindowsTray : IDisposable
             Size = (uint)Marshal.SizeOf<Data>(), Window = window, Id = 1, Callback = Message,
             Tip = "Relaydo", Body = "", Title = "", Icon = ExtractIconW(0, Environment.ProcessPath!, 0)
         };
-        if (window == 0 || data.Icon <= 1 || !Register())
+        if (window == 0 || data.Icon <= 1)
         {
             Dispose();
             throw new InvalidOperationException("Windows notification area unavailable.");
         }
+        // Explorer can still be starting at sign-in. Retry on TaskbarCreated.
+        registered = Register();
     }
 
     private bool Register()
@@ -38,40 +45,74 @@ public sealed class WindowsTray : IDisposable
         return Shell_NotifyIconW(0, ref data);
     }
 
-    public void Notify(string title, string name, Action activate)
+    // Win32 callbacks identify the icon, not the balloon. Never reassign a live
+    // balloon to another conversation. Coalesce chats and prioritize invitations.
+    public void Notify(AppNotification notice, string title, Action activate)
     {
-        if (disposed) return;
-        Dismiss(pending);
-        data.Flags = Info;
-        data.Title = title;
-        data.Body = string.IsNullOrEmpty(name) ? "Relaydo" : name;
-        data.InfoFlags = 0x84; // NIIF_USER | NIIF_RESPECT_QUIET_TIME
-        data.BalloonIcon = data.Icon;
-        if (Shell_NotifyIconW(1, ref data)) pending = activate;
+        if (disposed || pending?.Notice.Id == notice.Id) return;
+        queue.RemoveAll(item => item.Notice.Id == notice.Id || Expired(item));
+        var alert = new Alert(notice, title, activate, Environment.TickCount64);
+        if (notice.Ended != null) queue.Insert(0, alert);
+        else queue.Add(alert);
+        if (queue.Count > 24) queue.RemoveAt(queue.Count - 1);
+        Pump();
     }
 
-    public void Dismiss(Action? activate)
+    private static bool Expired(Alert item) =>
+        item.Notice.Ended?.IsCompleted ?? (Environment.TickCount64 - item.Queued > 30000);
+
+    private void Pump()
     {
-        if (disposed || pending == null || pending != activate) return;
-        pending = null;
+        if (disposed || pending != null || queue.Count == 0) return;
+        if (!registered && !(registered = Register())) return;
+        while (queue.Count > 0)
+        {
+            var next = queue[0];
+            queue.RemoveAt(0);
+            if (Expired(next)) continue;
+            data.Flags = Info;
+            data.Title = next.Title;
+            data.Body = string.IsNullOrEmpty(next.Notice.Name) ? "Relaydo" : next.Notice.Name;
+            data.InfoFlags = 0x84; // NIIF_USER | NIIF_RESPECT_QUIET_TIME
+            data.BalloonIcon = data.Icon;
+            if (Shell_NotifyIconW(1, ref data))
+            {
+                pending = next;
+                return;
+            }
+        }
+    }
+
+    public void Dismiss(Action activate)
+    {
+        if (disposed) return;
+        queue.RemoveAll(item => item.Open == activate);
+        if (pending?.Open != activate) return;
         data.Flags = Info;
         data.Body = "";
-        Shell_NotifyIconW(1, ref data);
+        // Wait for the shell's terminal callback before showing the next alert.
+        if (!Shell_NotifyIconW(1, ref data)) { pending = null; Pump(); }
     }
 
     public void Handle(uint message, nint id, nint param, string open, string exit)
     {
         if (disposed) return;
-        if (taskbar != 0 && message == taskbar) { Register(); return; }
+        if (taskbar != 0 && message == taskbar)
+        {
+            registered = Register();
+            pending = null;
+            Pump();
+            return;
+        }
         if (message != Message || id != 1) return;
         switch ((uint)param)
         {
-            case Click:
-                var activate = pending;
+            case Click: case Hide: case Timeout:
+                var current = pending;
                 pending = null;
-                (activate ?? show)();
+                if ((uint)param == Click && current != null && !Expired(current)) current.Open();
+                Pump();
                 break;
-            case Hide: case Timeout: pending = null; break;
             case 0x202: show(); break; // WM_LBUTTONUP
             case 0x205: // WM_RBUTTONUP
                 nint menu = CreatePopupMenu();
@@ -85,6 +126,7 @@ public sealed class WindowsTray : IDisposable
                     SetForegroundWindow(data.Window);
                     int choice = TrackPopupMenu(menu, 0x102, point.X, point.Y, 0, data.Window, 0);
                     PostMessageW(data.Window, 0, 0, 0);
+                    if (choice == 0) Shell_NotifyIconW(3, ref data);
                     if (choice == 1) show();
                     if (choice == 2) quit();
                 }
@@ -97,6 +139,7 @@ public sealed class WindowsTray : IDisposable
     {
         if (disposed) return;
         disposed = true;
+        queue.Clear();
         Shell_NotifyIconW(2, ref data);
         if (data.Icon > 1) DestroyIcon(data.Icon);
         pending = null;

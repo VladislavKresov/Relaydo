@@ -10,5 +10,6 @@ type IUiServices =
     abstract PickFolderAsync: title: string * share: bool -> Task<string option>
     /// Opens a folder in the system file manager.
     abstract Reveal: path: string -> unit
+    abstract IsActive: bool
     /// A short in-app notification.
     abstract Notify: title: string * message: string -> unit

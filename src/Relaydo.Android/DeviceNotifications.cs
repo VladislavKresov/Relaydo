@@ -53,7 +53,8 @@ internal static class DeviceNotifications
 
     private static async void Show(Context context, AppNotification notice)
     {
-        if (ConnectedDeviceService.Visible != null || notice.Ended?.IsCompleted == true) return;
+        // The activity can be started but no longer focused during a switch to Home.
+        if ((ConnectedDeviceService.Visible != null && MainActivity.IsFocused) || notice.Ended?.IsCompleted == true) return;
         try
         {
             var manager = (NotificationManager)context.GetSystemService(Context.NotificationService)!;

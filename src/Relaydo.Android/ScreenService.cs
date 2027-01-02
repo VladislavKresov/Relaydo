@@ -54,6 +54,7 @@ public sealed class ScreenService : Service
     internal static void Attach(RemoteDesktopService service)
     {
         desktop = service;
+        service.UseSystemPicker();
         service.SetAudioPlayer(() => new PhoneAudio());
         if (OperatingSystem.IsAndroidVersionAtLeast(29)) service.SetAudioCapture(() => Active.Audio());
         service.EnableControl(FuncConvert.FromAction<ScreenShare>(Invite),

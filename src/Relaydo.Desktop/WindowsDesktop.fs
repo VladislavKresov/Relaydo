@@ -30,7 +30,7 @@ module WindowsDesktop =
                 0n)
             Win32Properties.AddWndProcHookCallback(window,hook)
             DesktopTray.notifications window show (fun notice title activate ->
-                tray.Notify(title,notice.Name,activate)
+                tray.Notify(notice,title,activate)
                 match notice.Ended with
                 | null -> ()
                 | ended ->

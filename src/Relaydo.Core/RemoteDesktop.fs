@@ -281,6 +281,7 @@ type RemoteDesktopService(node: Node) =
     let streams = DesktopStreams()
     let requested = Event<ScreenShare>()
     let mutable portal = false
+    let mutable systemPicker = false
     let sourceFor (share: ScreenShare) =
         match share.Source with
         | None when portal -> invalidOp "Экран не выбран"
@@ -308,7 +309,7 @@ type RemoteDesktopService(node: Node) =
         task {
             try
                 while not share.Ended.IsCompleted do
-                    let timeout = if share.Decision.IsCompleted then 8000L elif portal then 90000L else 30000L
+                    let timeout = if share.Decision.IsCompleted then 8000L elif systemPicker then 90000L else 30000L
                     if share.IdleMs >= timeout || not (allowed share) then share.Stop()
                     else
                         let! _ = Task.WhenAny(share.Ended, share.Session.Ended, Task.Delay 250)
@@ -612,9 +613,13 @@ type RemoteDesktopService(node: Node) =
         node.AddCapability "desktop-adaptive/1"
 
     /// System consent and screen selection can take longer than the in-app prompt.
-    member _.RequirePrivateCapture() =
-        portal <- true
+    member _.UseSystemPicker() =
+        systemPicker <- true
         node.AddCapability "desktop-portal/1"
+
+    member this.RequirePrivateCapture() =
+        portal <- true
+        this.UseSystemPicker()
         node.AddCapability "desktop-fhd/1"
         node.AddCapability "desktop-adaptive/1"
 

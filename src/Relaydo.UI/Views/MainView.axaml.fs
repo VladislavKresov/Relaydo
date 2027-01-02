@@ -22,6 +22,10 @@ type internal TopLevelServices(top: TopLevel, notifications: WindowNotificationM
         items |> Seq.choose (fun i -> i.TryGetLocalPath() |> Option.ofObj) |> List.ofSeq
 
     interface IUiServices with
+        member _.IsActive =
+            match top with
+            | :? Window as window -> window.IsActive
+            | _ -> BackgroundMode.Visible
         member _.PickFilesAsync(title) =
             task {
                 let! files = top.StorageProvider.OpenFilePickerAsync(FilePickerOpenOptions(Title = title, AllowMultiple = true))
